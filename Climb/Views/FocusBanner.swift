@@ -18,7 +18,7 @@ struct FocusBanner: View {
     let text: String
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 8) {
             Image(systemName: "target")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Color.focusYellow)
@@ -28,26 +28,22 @@ struct FocusBanner: View {
                 .foregroundStyle(Color.focusYellow)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, AttemptRowView.cardPadding)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // `raise`, the card step — not a material and not pure black.
-        //
-        // A material takes its brightness from whatever the lens is pointing at, so
-        // over a bright wall the card went pale exactly when the words most needed to
-        // hold. Pure black fixed that and went too far the other way: against a camera
-        // preview it read as a hole cut in the picture rather than as something laid
-        // over it. One step up off the ground is the same value every other card in the
-        // app sits at.
-        .background {
-            RoundedRectangle(cornerRadius: AttemptRowView.cardRadius, style: .continuous)
-                .fill(Color.raise)
-        }
-        // Inset from the screen the way a card on the note is: run edge to edge it
-        // stopped being a card and became a strip of chrome, which is what the bars at
-        // either end of this screen already are.
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+        // Hugging its words, not filling the screen. Stretched edge to edge with a
+        // rounded outline it read as an empty text field waiting to be typed into —
+        // and its edges landed near, but not on, the top bar's, which is worse than
+        // either lining up or plainly not. Sized to content it is the same kind of
+        // thing as the title pill above it: a piece of chrome that says something.
+        .fixedSize(horizontal: false, vertical: true)
+        // Liquid Glass, the same material every other control on this screen is made
+        // of — the top bar, the effort button, the timer capsule. A hand-built stack of
+        // material-plus-dark-fill was an imitation of it that could not track the
+        // background the way the real thing does.
+        .glassEffect(.regular, in: .capsule)
+        // Room to wrap to a second line before it runs into the edges, and no further.
+        .frame(maxWidth: 320)
         .padding(.horizontal, 16)
     }
 }

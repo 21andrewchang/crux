@@ -108,7 +108,7 @@ struct ClimbHeadingView: View {
     let isFolded: Bool
     /// Which heading holds the keyboard — a climb's name is edited in place now, the
     /// same way a section's always was.
-    var focus: FocusState<UUID?>.Binding
+    @Binding var focus: UUID?
     let onRecord: () -> Void
     let onToggleFold: () -> Void
     let onDelete: () -> Void
@@ -119,7 +119,7 @@ struct ClimbHeadingView: View {
     /// the time and a field only while you are changing it — which is what lets a tap
     /// on it mean "fold", the thing you do to a climb far more often than you rename
     /// one.
-    private var isEditing: Bool { focus.wrappedValue == block.id }
+    private var isEditing: Bool { focus == block.id }
 
     /// The dot: the climb's own tape, at full strength. The only mark on the page that
     /// carries a wall colour.
@@ -151,7 +151,7 @@ struct ClimbHeadingView: View {
                                   placeholder: NoteDocument.climbExample,
                                   font: NoteDocument.headerFont,
                                   ink: ink,
-                                  focus: focus,
+                                  focus: $focus,
                                   id: block.id,
                                   onCommit: commit)
             } else {
@@ -188,7 +188,7 @@ struct ClimbHeadingView: View {
             // The bottom bar's own glyph — the same action reached two ways should not
             // be two different marks.
             Button("Attempt", systemImage: "video.fill", action: onRecord)
-            Button("Edit name", systemImage: "pencil") { focus.wrappedValue = block.id }
+            Button("Edit name", systemImage: "pencil") { focus = block.id }
             Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
         }
     }
@@ -209,7 +209,7 @@ struct SectionHeadingView: View {
     /// `climbDots`.
     let climbTints: [Color]
     /// Which heading holds the keyboard, so a section just added opens ready to name.
-    var focus: FocusState<UUID?>.Binding
+    @Binding var focus: UUID?
     let onToggleFold: () -> Void
 
     /// The climb heading's own dot, at its own size. These stand for those rows, so
@@ -248,7 +248,7 @@ struct SectionHeadingView: View {
                               // anything you can read off the line. One reduction, one
                               // number: this is 92% of the title.
                               ink: Color.paper,
-                              focus: focus,
+                              focus: $focus,
                               id: block.id,
                               onCommit: commit)
 
@@ -465,7 +465,7 @@ struct DraftHeadingView: View {
     /// font so the row you are typing into is the row you will end up with — a draft
     /// that looks like something else is a draft you have to imagine the result of.
     var kind: NoteBlock.Kind = .section
-    var focus: FocusState<UUID?>.Binding
+    @Binding var focus: UUID?
     let id: UUID
     let onCommit: (String) -> Void
 
@@ -504,7 +504,7 @@ struct DraftHeadingView: View {
                               font: isClimb ? NoteDocument.headerFont
                                             : NoteDocument.sectionFont,
                               ink: isClimb ? ink : Color.paper,
-                              focus: focus,
+                              focus: $focus,
                               id: id,
                               onCommit: { onCommit(raised) })
             Spacer(minLength: 0)
@@ -537,7 +537,7 @@ struct SizedHeadingField: View {
     /// `.foregroundStyle`, because the `TextField` inside sets its own and wins — a
     /// climb heading handed a tint from the row above it came out plain label white.
     var ink: Color = Color.paper
-    var focus: FocusState<UUID?>.Binding
+    @Binding var focus: UUID?
     let id: UUID
     let onCommit: () -> Void
 
@@ -569,17 +569,18 @@ struct SizedHeadingField: View {
     private static let caretRoom: CGFloat = 2
 
     var body: some View {
-        TextField(placeholder, text: raised)
-            .font(Font(font))
-            .foregroundStyle(ink)
-            .lineLimit(1)
-            .frame(width: width + Self.caretRoom, alignment: .leading)
-            .focused(focus, equals: id)
-            .submitLabel(.done)
-            .onSubmit(onCommit)
-            .onChange(of: focus.wrappedValue) { _, now in
-                if now != id { onCommit() }
-            }
+        // UIKit-backed so it can carry the bar over the keyboard — see
+        // `AccessoryTextField`. A SwiftUI `TextField` cannot, which is why this page
+        // was the one place in the app with a bare keyboard.
+        AccessoryTextField(text: raised,
+                           placeholder: placeholder,
+                           font: font,
+                           ink: ink,
+                           focus: $focus,
+                           id: id,
+                           isFocused: focus == id,
+                           onCommit: onCommit)
+            .frame(width: width + Self.caretRoom, height: font.lineHeight, alignment: .leading)
     }
 }
 
@@ -597,7 +598,7 @@ struct SizedHeadingField: View {
 /// a different kind of thing from the attempt above it, not enough to be a highlight.
 struct FocusBlockView: View {
     @Bindable var block: NoteBlock
-    var focus: FocusState<UUID?>.Binding
+    @Binding var focus: UUID?
     var onDelete: () -> Void
 
     /// The card's ground. Low enough to read as tint rather than as a filled button —
@@ -625,13 +626,15 @@ struct FocusBlockView: View {
             // made, and focus handed to a view that does not exist yet is simply
             // dropped. So the field is always the thing on screen, and it shows its
             // placeholder rather than being replaced by one.
-            TextField("What you're working on", text: $block.text, axis: .vertical)
-                .font(Font(NoteDocument.quoteFont))
-                .foregroundStyle(Color.paper)
-                .tint(Color.focusYellow)
-                .textInputAutocapitalization(.sentences)
-                .focused(focus, equals: block.id)
-                .onSubmit(commit)
+            AccessoryTextField(text: $block.text,
+                               placeholder: "What you're working on",
+                               font: NoteDocument.quoteFont,
+                               ink: Color.paper,
+                               focus: $focus,
+                               id: block.id,
+                               isFocused: focus == block.id,
+                               onCommit: commit)
+                .frame(height: NoteDocument.quoteFont.lineHeight)
 
             Spacer(minLength: 8)
         }

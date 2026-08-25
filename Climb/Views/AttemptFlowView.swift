@@ -134,13 +134,6 @@ struct AttemptFlowView: View {
 
             VStack(spacing: 0) {
                 captureTopBar
-                // Under the heading and gone the moment the shutter goes: it is an
-                // instruction for the go, not a caption on it.
-                if !focus.isEmpty, capture.status != .recording {
-                    FocusBanner(text: focus)
-                        .padding(.top, 12)
-                        .transition(.opacity)
-                }
                 Spacer()
                 // The shutter has a row to itself, over the row of everything else the
                 // page can do — nothing sits beside the thing the page is for.
@@ -152,65 +145,104 @@ struct AttemptFlowView: View {
         }
     }
 
+    /// One shape across the top: the way out, the climb, the go, and what the go is
+    /// for.
+    ///
+    /// This was a ✕ disc beside a centred capsule, with the focus in a third bubble
+    /// under them — three pieces of glass over a page whose whole job is to show you
+    /// the wall. They also could not be made to agree: the disc is a fixed 48 and the
+    /// capsule grows a line whenever there is a focus, so one of them was always the
+    /// wrong height beside the other. Nothing about them was separate to begin with —
+    /// they are one heading — so they are one shape.
     private var captureTopBar: some View {
-        // Same bones as AttemptTopBar — ✕ disc, centred capsule — so the capture page
-        // is headed exactly like the review and replay pages. The capsule swaps to the
-        // red clock while recording.
-        let controlHeight: CGFloat = 48
-
-        return GlassEffectContainer(spacing: 12) {
-            HStack {
+        VStack(spacing: 7) {
+            // Row one: the way out, and the heading centred on the bar.
+            HStack(alignment: .center, spacing: 14) {
                 Button {
                     capture.teardown()
                     onClose()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 17, weight: .bold))
-                        .frame(width: controlHeight, height: controlHeight)
-                        .glassEffect(.regular, in: .circle)
-                        // Without this only the glyph is tappable, not the disc around it.
-                        .contentShape(.circle)
+                        .font(.system(size: 16, weight: .bold))
+                        .frame(width: 30, height: 30)
+                        // Grown past the glyph so the target is a thumb's worth, now
+                        // that there is no disc around it to catch the tap.
+                        .contentShape(.rect.inset(by: -9))
                 }
                 .buttonStyle(.plain)
 
-                Spacer()
+                Spacer(minLength: 8)
 
-                Group {
-                    if capture.status == .recording {
-                        Text(capture.elapsed.clockString)
-                            .font(.system(size: 17, weight: .semibold).monospacedDigit())
-                    } else {
-                        VStack(spacing: 1) {
-                            Text(climbName ?? "Attempt \(ordinal)")
-                                .font(.system(size: 17, weight: .semibold))
-                            if climbName != nil {
-                                Text("Attempt \(ordinal)")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(.secondary)
-                            }
+                if capture.status == .recording {
+                    Text(capture.elapsed.clockString)
+                        .font(.system(size: 17, weight: .semibold).monospacedDigit())
+                } else {
+                    HStack(spacing: 7) {
+                        if let climbName {
+                            // The climb's own tape, the same mark it wears at the head
+                            // of its line in the note.
+                            Circle()
+                                .fill(Color(ClimbTint.color(for: climbName)))
+                                .frame(width: 9, height: 9)
+                        }
+                        // The climb is the heading; its number is a footnote on the
+                        // same line. At one weight they read as equally important, and
+                        // you already know which go you are on — what you want to see
+                        // is which problem.
+                        Text(climbName ?? "Attempt \(ordinal)")
+                            .font(.system(size: 16, weight: .semibold))
+                            .lineLimit(1)
+                        if climbName != nil {
+                            // Same size as the climb beside it. Weight and colour carry
+                            // the hierarchy on their own; a point of size on top of them
+                            // was too small to read as a decision and just enough to
+                            // look like the two lines had come apart.
+                            Text("Attempt \(ordinal)")
+                                .font(.system(size: 16))
+                                .foregroundStyle(Color.dim)
+                                .lineLimit(1)
                         }
                     }
                 }
-                .padding(.horizontal, 20)
-                .frame(height: controlHeight)
-                .glassEffect(.regular.tint(capture.status == .recording ? .red.opacity(0.7) : nil),
-                             in: .capsule)
 
-                Spacer()
+                Spacer(minLength: 8)
 
-                Color.clear.frame(width: controlHeight, height: controlHeight)
+                // Balances the ✕ so the heading centres on the bar rather than on the
+                // room left over beside it — off by half a button is the kind of wrong
+                // that reads as sloppy without being obvious.
+                Color.clear.frame(width: 30, height: 30)
+            }
+
+            // Row two: what the go is for, centred under the heading. It has the full
+            // width of the bar to wrap into — it is a sentence, not a label — but it
+            // sits on the same axis as the line above rather than hanging off the
+            // leading edge under a centred heading.
+            if capture.status != .recording, !focus.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Image(systemName: "target")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(focus)
+                        .font(.system(size: 14, weight: .medium))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(Color.focusYellow)
+                .frame(maxWidth: .infinity)
             }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .frame(maxWidth: .infinity)
+        .glassEffect(.regular.tint(capture.status == .recording ? .red.opacity(0.7) : nil),
+                     in: .rect(cornerRadius: 26))
         .foregroundStyle(.white)
-        .padding(.horizontal, 20)
-        // Matches AttemptTopBar's top padding so capture, review, and replay all
-        // hang the bar at the same height.
-        .padding(.top, 14)
+        // One margin on three sides. The page runs under the status bar, so the bar
+        // leaves its own room — the ✕ disc used to carry that gap inside its 48pt frame,
+        // and taking the disc away took the room with it. Equal to the sides, because an
+        // inset that is 16 across and something else down reads as a mistake.
+        .padding([.horizontal, .top], 16)
     }
 
-    /// The row under the shutter, built like the note's own bottom bar so the camera
-    /// wears the same furniture: a pill of buttons at the leading edge, the rest clock
-    /// at the trailing one, 28pt margins and one 48pt height across both.
     private var bottomControls: some View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 10) {

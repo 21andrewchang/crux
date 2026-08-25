@@ -497,6 +497,15 @@ struct SessionDetailView: View {
                 keyboardHeight: keyboardHeight,
                 onScroll: { pageScrolled($0, from: .main) }
             )
+            // What the bar over the keyboard does, for whichever field on this page is
+            // being typed into.
+            .environment(\.noteBarActions, NoteBarActions(
+                stopwatch: stopwatch,
+                guide: guide,
+                onAddClimb: { isAddingClimb = true },
+                onAddSection: { isAddingSection = true },
+                onStartAttempt: startAttempt,
+                onAddFocus: addFocusBlock))
         } else {
             editor(for: page)
         }

@@ -67,7 +67,17 @@ struct SessionBlockView: View {
 
     /// The heading being named, if any. `nil` is nobody; `draftID` is the section
     /// being added, which has no block of its own yet.
-    @FocusState private var namingHeading: UUID?
+    ///
+    /// Plain `@State`, and it has to be. This was `@FocusState`, which looks like the
+    /// right tool and is not: SwiftUI *owns* a `@FocusState`, and it drives one back to
+    /// nil the moment it points at a value no `.focused(_:equals:)` in the tree claims.
+    /// Nothing on this page has ever called `.focused` — the fields are UIKit, and
+    /// `AccessoryTextField` asks for the caret itself — so every write here was undone
+    /// before the next update could read it. Setting a draft's id focused it for one
+    /// frame and then unfocused it; tapping a field made it first responder, wrote its
+    /// id, had the write reverted, and was told to resign on the very next pass. Which
+    /// is exactly the symptom: the keyboard flashing and dying, on every field, always.
+    @State private var namingHeading: UUID?
     @State private var draftName = ""
     private static let draftID = UUID()
     private static let draftClimbID = UUID()
@@ -115,6 +125,12 @@ struct SessionBlockView: View {
         case (.climb, .climb): Gap.betweenClimbs
         case (.climb, .attempt): Gap.climbToGo
         case (.attempt, .attempt): Gap.betweenGoes
+        // A focus sits in the column exactly as a go does. It is the same card at the
+        // same width, and left on the default lead it tucked itself closer to the row
+        // above than two goes ever sit to each other — which read as the focus
+        // belonging to that one attempt rather than to the climb.
+        case (.climb, .focus): Gap.climbToGo
+        case (.attempt, .focus), (.focus, .attempt), (.focus, .focus): Gap.betweenGoes
         default: NoteDocument.blockLead
         }
     }
@@ -171,12 +187,69 @@ struct SessionBlockView: View {
         return out
     }
 
-    /// What the keyboard or the parked bar covers, plus half a screen of empty room
-    /// under it. The room is what makes the end of the page reachable: without it the
-    /// last row can only ever be dragged as far as the bottom edge.
+    /// The page's own height. It runs edge to edge under the bars — see the two
+    /// `ignoresSafeArea(.all, edges: .vertical)` on the pager — so the screen is it.
+    private var pageHeight: CGFloat { UIScreen.main.bounds.height }
+
+    /// How tall the keyboard is going to be — which is not the same question as how
+    /// tall it is right now, and the right one to lay the page out against.
+    ///
+    /// A field taking the caret and the keyboard arriving are two events a few frames
+    /// apart, and sizing the page off the second one meant it settled twice: the row
+    /// scrolled to the middle of a strip measured with no keyboard in it, and then the
+    /// keyboard landed, the strip halved, and everything shifted again. That second
+    /// shift is the hiccup — the page correcting itself in public.
+    ///
+    /// So the moment anything is focused, the page is laid out as though the keyboard
+    /// were already there. It is about to be, and its height is not a surprise: it is
+    /// whatever it was last time, seeded with a plausible one for the very first focus
+    /// of a launch. The real notification still arrives and still gets the last word,
+    /// but by then it is confirming a number the page already used.
+    @State private var lastKeyboardHeight: CGFloat = 336
+
+    private var expectedKeyboard: CGFloat {
+        if keyboardHeight > 0 { return keyboardHeight }
+        return namingHeading != nil ? lastKeyboardHeight : 0
+    }
+
+    /// How much of the bottom is covered: the keyboard if it is up or on its way, the
+    /// parked bar if it is not. Below this line nothing is readable.
+    /// `NoteTextView.obscuredBottom`, with the look-ahead above.
+    private var obscuredBottom: CGFloat { max(expectedKeyboard, Self.parkedBarClearance) }
+
+    /// The strip of the page a row can actually be read in: what is left between the
+    /// head of the note and whatever covers the bottom.
+    private var visibleHeight: CGFloat { max(0, pageHeight - topInset - obscuredBottom) }
+
+    /// How far down the readable strip the row being typed into sits.
+    ///
+    /// Above halfway rather than on it. The editor centres the caret in its strip and is
+    /// right to — a caret has a note under it that you want to see. A draft heading has
+    /// nothing under it at all, so the same number left it sitting just off the toolbar
+    /// with the whole page empty above it.
+    private static let caretSeat: CGFloat = 0.38
+
+    /// The covered strip, plus enough empty scroll room under it to actually seat the
+    /// last row where `stripAnchor` asks for it — `NoteTextView.updateBottomInset`, with
+    /// the half replaced by whatever the seat above implies. The two are one number: too
+    /// little room and the scroll clamps at the end of the page, which is the other way
+    /// a draft ends up pinned above the keyboard.
+    ///
+    /// Measured against the *readable strip* rather than the whole screen, so it shrinks
+    /// as the keyboard rises. A fixed third of the screen does not, which is where the
+    /// dead black space under the last row came from.
     private var bottomRoom: CGFloat {
-        let obscured = max(keyboardHeight, Self.parkedBarClearance)
-        return obscured + UIScreen.main.bounds.height / 3
+        obscuredBottom + visibleHeight * (1 - Self.caretSeat)
+    }
+
+    /// Where a row being typed into should land, as a fraction of the page — because a
+    /// fraction is the only anchor `scrollTo` speaks, and `.center` is the wrong one.
+    /// `.center` means the middle of the *scroll view*, and this page ignores the
+    /// keyboard, so its middle is behind the keys. That is why a draft added from the
+    /// top of the page was faithfully scrolled to somewhere you could not see.
+    private var stripAnchor: UnitPoint {
+        guard pageHeight > 0 else { return .center }
+        return UnitPoint(x: 0.5, y: (topInset + visibleHeight * Self.caretSeat) / pageHeight)
     }
 
     private static let parkedBarClearance: CGFloat = 88
@@ -185,36 +258,45 @@ struct SessionBlockView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    Color.clear.frame(height: topInset)
+                    emptySpace(topInset)
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, block in
                         let previous = index > 0 ? rows[index - 1] : nil
-                        Color.clear.frame(height: gap(after: previous, before: block))
+                        emptySpace(gap(after: previous, before: block))
                         row(block, previous: previous)
                     }
                     if addingSection { draftSection.id(Self.draftID) }
                     if addingClimb { draftClimb.id(Self.draftClimbID) }
-                    Color.clear.frame(height: bottomRoom)
+                    emptySpace(bottomRoom)
                 }
                 .padding(.horizontal, 16)
-                // Anywhere that is not a row: the empty column beside a heading, the
-                // gap between climbs, the room under the last one. A tap gesture on
-                // the container only fires where no row took the touch first, so this
-                // costs the rows nothing — they still get their own taps, and while a
-                // field is up `dismissNaming` is what those taps spend themselves on.
-                .contentShape(Rectangle())
-                .onTapGesture { dismissNaming() }
             }
-            .onChange(of: addingSection) { _, adding in
-                guard adding else { return }
-                // A beat, so the row is on the page before it is scrolled to.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    withAnimation { proxy.scrollTo(Self.draftID, anchor: .center) }
+            // `NoteTextView.keepCaretVisible`, in SwiftUI's vocabulary — and in one
+            // place, for the same reason. The editor does not have a rule for scrolling
+            // to a new section and another for scrolling to a focus: whatever holds the
+            // caret gets brought into the strip, and the caret is only ever in one
+            // thing. This page had two ad-hoc handlers instead, one per draft, so a
+            // focus and a rename — which take the caret without either flag moving —
+            // scrolled to nothing at all.
+            .onChange(of: namingHeading) { _, id in
+                guard let id else { return }
+                // Next turn, not a timed beat: the room under the page has just grown to
+                // the keyboard's height and the scroll should leave with that, not after
+                // it. The row does not have to be built yet — it is in the tree, which is
+                // all `scrollTo` needs, and `CaretSeekingField` picks up the caret when
+                // the scroll puts it in a window.
+                DispatchQueue.main.async {
+                    withAnimation { proxy.scrollTo(id, anchor: stripAnchor) }
                 }
             }
-            .onChange(of: addingClimb) { _, adding in
-                guard adding else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    withAnimation { proxy.scrollTo(Self.draftClimbID, anchor: .center) }
+            // The keyboard confirming its height. Usually this changes nothing, because
+            // the page was already laid out for it — it is here for the launch where the
+            // guess was wrong, and for a keyboard that is not the size it was last time.
+            .onChange(of: keyboardHeight) { _, height in
+                guard height > 0 else { return }
+                lastKeyboardHeight = height
+                guard let id = namingHeading else { return }
+                DispatchQueue.main.async {
+                    withAnimation { proxy.scrollTo(id, anchor: stripAnchor) }
                 }
             }
         }
@@ -243,6 +325,23 @@ struct SessionBlockView: View {
             foldHaptic.prepare()
             openNewFocus()
         }
+    }
+
+    /// The gaps between rows, the room held open above the first one and the room left
+    /// under the last: nothing is drawn in them, and tapping one means "done typing".
+    ///
+    /// The tap lives on the empty space itself rather than on the stack that holds it.
+    /// It used to be a `contentShape` + `onTapGesture` wrapped around the whole column,
+    /// on the reasoning that a container's tap only fires where no row took the touch
+    /// first — which is true of SwiftUI rows, and not true of the UIKit fields this
+    /// page is now built out of. A `UITextField` inside a representable takes its touch
+    /// through UIKit, and a SwiftUI tap recogniser on an ancestor cancels that touch out
+    /// from under it. Hence: the whole column could not be typed into.
+    private func emptySpace(_ height: CGFloat) -> some View {
+        Color.clear
+            .frame(height: height)
+            .contentShape(Rectangle())
+            .onTapGesture { dismissNaming() }
     }
 
     /// The climb being added. A heading row like any other, except that backing out of
