@@ -68,7 +68,7 @@ enum NoteDocument {
     /// A climb heading sits under the attempts it heads in size — 21 bold section,
     /// 16 semibold attempt, 15 semibold climb. A climb is a name in the note, not a
     /// banner, and its colour and dot do the telling-apart, not its size.
-    static let headerFont = UIFont.systemFont(ofSize: 15, weight: .semibold)
+    static let headerFont = UIFont.systemFont(ofSize: 18, weight: .semibold)
 
     /// Trailing room held open on a climb heading's line for the attempt count drawn
     /// between the name and the fold chevron.
@@ -79,7 +79,7 @@ enum NoteDocument {
     /// heading rather than run on from it. Both kinds of heading keep the same one, so
     /// the note has a single rhythm — and so does the walkthrough's instruction, which
     /// lands exactly where that first line would.
-    static let headingSpacing: CGFloat = 8
+    static let headingSpacing: CGFloat = 10
 
     /// What a climb heading keeps under itself instead. What it heads is a card, not a
     /// line of text, and a card brings `blockLead` of its own air with it — the two
@@ -99,18 +99,18 @@ enum NoteDocument {
     ///
     /// A climb heading with nothing under it yet has no last line to hang it on and
     /// keeps the room above itself instead, so two headings never sit flush.
-    static let climbGroupTrail: CGFloat = 14
+    static let climbGroupTrail: CGFloat = 18
 
     /// Air above a section heading — the same idea as `climbGroupTrail` and a good
     /// deal more of it. A section is the largest break the note has, and the climbs
     /// filed under the one before it run right up to where the next one starts; the
     /// gap is what says the list has ended rather than carried on.
-    static let sectionHeadingLead: CGFloat = 30
+    static let sectionHeadingLead: CGFloat = 36
 
     /// A step off full strength: the name is a label on the stretch of note under it,
     /// and at full colour it shouted over the attempts it heads. The dot before it is
     /// drawn at the same strength, so mark and name read as one thing.
-    static let headerTintAlpha: CGFloat = 0.7
+    static let headerTintAlpha: CGFloat = 0.85
 
     /// The name reads in the climb's colour, with a dot of that colour drawn before it
     /// by the layout fragment. The line holds a lane open for the dot the same way a
@@ -287,7 +287,7 @@ enum NoteDocument {
     /// The top rung of the note's three, and the widest step: a section, the climbs
     /// under it and the attempts under those have to be told apart at a glance, from
     /// scrolling speed, without reading a word of them.
-    static let sectionFont = UIFont.systemFont(ofSize: 21, weight: .bold)
+    static let sectionFont = UIFont.systemFont(ofSize: 25, weight: .bold)
 
     /// A section heading: bigger and heavier than body, well short of the title —
     /// a subheader. The text on the line *is* the section's name.

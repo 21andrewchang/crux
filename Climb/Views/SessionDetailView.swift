@@ -38,6 +38,9 @@ struct SessionDetailView: View {
     /// been carried up with it. Its own object rather than a `@State` number so a
     /// scroll redraws the header alone and not the four editors under it.
     @State private var headerScroll = HeaderScroll()
+    /// How far the structured page is scrolled. Held here because that page is not an
+    /// editor and has no controller to be asked on the way back to it.
+    @State private var mainScroll: CGFloat = 0
     /// The line the head of the note rests on the bottom edge of — where every page
     /// starts its text. A position on the screen rather than a height, so the page and
     /// the header are measuring their top off the same thing and cannot come apart.
@@ -252,7 +255,13 @@ struct SessionDetailView: View {
             // travels to where that page has it rather than cutting to it. A page turn
             // is a move between two places, not a place appearing.
             withAnimation(.snappy(duration: 0.3)) {
-                headerScroll.travel = max(0, controllers[arrived.rawValue].scrolledDistance)
+                // The structured page has no editor to ask. Reading its controller gave
+                // an untouched one's zero, so arriving at it put the head back at the
+                // top of a page that was scrolled halfway down — and the first flick
+                // reported the truth and threw it away again.
+                headerScroll.travel = arrived == .main
+                    ? mainScroll
+                    : max(0, controllers[arrived.rawValue].scrolledDistance)
             }
         }
 
@@ -430,6 +439,9 @@ struct SessionDetailView: View {
     /// Pulling past the top is not travel — the head stays where it is rather than
     /// being dragged further down than it belongs.
     private func pageScrolled(_ distance: CGFloat, from page: NoteTab) {
+        // Kept whether or not this page is the current one: it is what the head travels
+        // to when the page is turned back to, and by then nothing is reporting.
+        if page == .main { mainScroll = max(0, distance) }
         guard page == tab else { return }
         headerScroll.travel = max(0, distance)
     }

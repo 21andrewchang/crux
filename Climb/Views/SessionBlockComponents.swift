@@ -106,9 +106,6 @@ struct ClimbHeadingView: View {
     @Bindable var block: NoteBlock
     let attempts: Int
     let isFolded: Bool
-    /// Whether anything on the page comes before this climb that isn't a section
-    /// heading — i.e. whether it needs the gap that separates one climb from the last.
-    let opensGroup: Bool
     /// Which heading holds the keyboard — a climb's name is edited in place now, the
     /// same way a section's always was.
     var focus: FocusState<UUID?>.Binding
@@ -169,20 +166,6 @@ struct ClimbHeadingView: View {
                                font: NoteDocument.headerFont,
                                isFolded: isFolded)
         }
-        // The gap between one climb and whatever came before it is hung *above* the
-        // heading, not under the group it ends. Under the group it was a different
-        // number depending on what the group's last thing was — an attempt card, a
-        // clip, or nothing at all when the climb was folded away. Above the heading it
-        // is one number: a collapsed climb and a climb after three attempts sit the
-        // same distance from the name above them.
-        .padding(.top, opensGroup ? 0 : NoteDocument.climbHeadingTrail)
-        // The same room under a folded climb as under an open one. Dropping it to zero
-        // was reasoning about the wrong gap: a folded climb has no group to stand clear
-        // of, true, but what sits under it is the *next climb*, and that gap should not
-        // depend on whether this one happens to be open. It measured 7 folded against
-        // 14 open with nothing in it, and a list of climbs visibly tightened up as you
-        // closed them.
-        .padding(.bottom, NoteDocument.climbHeadingTrail)
         // After the padding, not before it: `contentShape` takes the view as it stands
         // at that point in the chain, so shaping first and padding after leaves the gap
         // above and below the row dead to the touch — a miss just past the name does
@@ -216,7 +199,6 @@ struct ClimbHeadingView: View {
 struct SectionHeadingView: View {
     @Bindable var block: NoteBlock
     let isFolded: Bool
-    let isFirst: Bool
     /// The colour of each climb filed under this section, in the order they were
     /// climbed. Drawn as dots beside the name while the section is shut — see
     /// `climbDots`.
@@ -249,6 +231,18 @@ struct SectionHeadingView: View {
             SizedHeadingField(text: $block.text,
                               placeholder: NoteDocument.newSectionPlaceholder,
                               font: NoteDocument.sectionFont,
+                              // A step off the title's `UIColor.label`, which is pure
+                              // white. The note has one title and many sections, and
+                              // two things at full strength on the same page both claim
+                              // to be the top of it — the step is what says the section
+                              // answers to the title rather than rivalling it.
+                              //
+                              // White at an opacity rather than `paper` at one. `paper`
+                              // is already a reduction, so dimming it is two of them
+                              // multiplied and the number written here stops meaning
+                              // anything you can read off the line. One reduction, one
+                              // number: this is 92% of the title.
+                              ink: Color.white.opacity(0.92),
                               focus: focus,
                               id: block.id,
                               onCommit: commit)
@@ -274,8 +268,6 @@ struct SectionHeadingView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: onToggleFold)
-        .padding(.top, isFirst ? 0 : NoteDocument.sectionHeadingLead)
-        .padding(.bottom, NoteDocument.headingSpacing)
     }
 
     /// What a shut section says instead of its climbs: one dot each, in their colours,
@@ -507,8 +499,9 @@ struct DraftHeadingView: View {
                               onCommit: { onCommit(raised) })
             Spacer(minLength: 0)
         }
-        .padding(.top, isFirst ? 0 : (isClimb ? NoteDocument.climbHeadingTrail
-                                              : NoteDocument.sectionHeadingLead))
+        .padding(.top, isFirst ? NoteDocument.headingSpacing
+                               : (isClimb ? NoteDocument.climbHeadingTrail
+                                          : NoteDocument.sectionHeadingLead))
         .padding(.bottom, isClimb ? NoteDocument.climbHeadingTrail
                                   : NoteDocument.headingSpacing)
     }

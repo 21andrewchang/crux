@@ -67,10 +67,49 @@ struct SessionBlockView: View {
 
     private let foldHaptic = UIImpactFeedbackGenerator(style: .light)
 
-    /// Whether this go is the last one under its climb — the row the group's closing
-    /// gap belongs to.
-    private func isLastInClimb(_ block: NoteBlock) -> Bool {
-        block.parent?.orderedChildren.last?.id == block.id
+    /// Every vertical gap on the page, in one table.
+    ///
+    /// A gap belongs to the *boundary* between two rows, not to either of them. The
+    /// rows used to hang their own top and bottom padding, so what you actually saw at
+    /// any join was the sum of two numbers chosen independently by two views that could
+    /// not see each other — and the sums were wrong in ways nobody could read off
+    /// either view. A folded climb followed by a climb came to 7 while an open one with
+    /// no goes in it came to 14, from the same pair, because they reached the boundary
+    /// by different addition paths.
+    ///
+    /// One function, one number per join, and the rows carry no vertical padding at all.
+    private enum Gap {
+        /// The first row on the page. A section gets a little air so it does not read as
+        /// chrome pinned under the header; anything else starts flush.
+        static let firstSection = NoteDocument.headingSpacing
+        /// Before any section: the largest break the note has.
+        static let beforeSection = NoteDocument.sectionHeadingLead
+        /// A section and the first thing filed under it.
+        static let underSection = NoteDocument.headingSpacing
+        /// One climb to the next, open or folded — the gap does not depend on whether
+        /// the climb above happens to be showing its goes.
+        static let betweenClimbs: CGFloat = 14
+        /// A climb's last go to the next climb's name: the end of a group.
+        static let endOfGroup: CGFloat = 25
+        /// A climb's name to its first go.
+        static let climbToGo: CGFloat = 9
+        /// One go to the next, stacked under the same climb.
+        static let betweenGoes = AttemptBlockView.stackedGap
+    }
+
+    private func gap(after above: NoteBlock?, before below: NoteBlock) -> CGFloat {
+        guard let above else {
+            return below.kind == .section ? Gap.firstSection : 0
+        }
+        return switch (above.kind, below.kind) {
+        case (_, .section): Gap.beforeSection
+        case (.section, _): Gap.underSection
+        case (.attempt, .climb): Gap.endOfGroup
+        case (.climb, .climb): Gap.betweenClimbs
+        case (.climb, .attempt): Gap.climbToGo
+        case (.attempt, .attempt): Gap.betweenGoes
+        default: NoteDocument.blockLead
+        }
     }
 
     /// The colour of every climb filed under a section, in the order they were
@@ -141,7 +180,9 @@ struct SessionBlockView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     Color.clear.frame(height: topInset)
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, block in
-                        row(block, previous: index > 0 ? rows[index - 1] : nil)
+                        let previous = index > 0 ? rows[index - 1] : nil
+                        Color.clear.frame(height: gap(after: previous, before: block))
+                        row(block, previous: previous)
                     }
                     if addingSection { draftSection.id(Self.draftID) }
                     if addingClimb { draftClimb.id(Self.draftClimbID) }
@@ -231,8 +272,7 @@ struct SessionBlockView: View {
         case .section:
             SectionHeadingView(block: block,
                                isFolded: block.isFolded,
-                               isFirst: block.order == 0,
-                               climbTints: climbTints(under: block),
+                                 climbTints: climbTints(under: block),
                                focus: $namingHeading,
                                onToggleFold: { toggleFold(block) })
         case .climb:
@@ -241,7 +281,6 @@ struct SessionBlockView: View {
                              isFolded: block.isFolded,
                              // A climb straight under its section keeps the room the
                              // section already left; anything else gets the gap.
-                             opensGroup: previous == nil || previous?.kind == .section,
                              focus: $namingHeading,
                              onRecord: { onRecord(block) },
                              onToggleFold: { toggleFold(block) },
@@ -256,17 +295,8 @@ struct SessionBlockView: View {
                     onToggleFold: { toggleFold(block) },
                     onDelete: { onDeleteAttempt(attempt.id) },
                     onSeek: { onSeekAttempt(attempt.id, $0) },
-                    topGap: previous?.kind == .attempt
-                        ? AttemptBlockView.stackedGap
-                        : NoteDocument.blockLead
+                    topGap: 0
                 )
-                // The gap that ends a climb's group, hung on its last go rather than
-                // above the name below it — `climbGroupTrail` has said so all along and
-                // this page was not using it. Hung here rather than there because a
-                // folded climb has no last go to hang it on, and so sits directly under
-                // the one above it: a run of collapsed climbs reads as a list, and an
-                // open one ends well clear of the next name.
-                .padding(.bottom, isLastInClimb(block) ? NoteDocument.climbGroupTrail : 0)
             }
         case .prose:
             Text(block.text)

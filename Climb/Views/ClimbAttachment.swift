@@ -27,7 +27,9 @@ final class ClimbHeaderLayoutFragment: NSTextLayoutFragment {
     /// on the note's own left edge — flush with the "A" of an attempt row's name — and
     /// the heading's words start a clear step past it, the same way a bookmark sits
     /// before the words of a clip.
-    static let dotSide: CGFloat = 10
+    /// Sized against the name beside it, which went from 15 to 18 — at 10 the dot had
+    /// quietly shrunk against a heading that grew around it.
+    static let dotSide: CGFloat = 12
     /// A hair in off the page's margin — enough that the dot doesn't read as pinned to
     /// the edge of the card under it, not so much that the heading looks indented.
     static let dotLead: CGFloat = 2.5
@@ -106,10 +108,22 @@ final class ClimbHeaderLayoutFragment: NSTextLayoutFragment {
 /// calm: eleven of the same blue reads as a group, eleven slightly different blues do
 /// not.
 ///
-/// Volume is the other half. These sit at a flat 0.135 chroma in OKLCH, against the
-/// 0.18–0.23 the iOS system colours here before them arrive at — those are tuned to be
-/// seen on white at arm's length, and against pure black they shout. Lightness is left
-/// alone, because a yellow held down to a blue's lightness stops being yellow.
+/// Volume is the other half. Chroma runs 0.08–0.12 in OKLCH against the 0.18–0.23 the
+/// iOS system colours here before them arrive at — those are tuned to be seen on white
+/// at arm's length, and against pure black they shout. Lightness is left exactly where
+/// each hue naturally sits, which is what keeps these dark: pastel normally means light
+/// *and* desaturated, and taking only the second half of that is what makes a colour
+/// read as dusty rather than as washed out.
+///
+/// The chroma is not flat across the set, which the first version of this was. A cyan
+/// at a yellow's chroma is glassy and a yellow at a cyan's is mud — the eye expects
+/// different hues to carry different intensity, and one number applied to all of them
+/// is most of what makes a generated palette read as generated. Teal sits at 0.080 and
+/// yellow at 0.120 for the same reason Linear's do.
+///
+/// The hues also step off the iOS anchors they were derived from — red to 22, green to
+/// 158, blue to 245 — because keeping systemRed's hue and only turning its chroma down
+/// still reads as systemRed with the volume off.
 enum ClimbTint {
     /// The set. Eleven swatches, and nothing outside them.
     enum Swatch: String, CaseIterable {
@@ -121,14 +135,14 @@ enum ClimbTint {
         /// black — it is the name of the tape, not an instruction to the renderer.
         var color: UIColor {
             switch self {
-            case .red: UIColor(red: 0.847, green: 0.431, blue: 0.384, alpha: 1)
-            case .orange: UIColor(red: 0.910, green: 0.584, blue: 0.290, alpha: 1)
-            case .yellow: UIColor(red: 0.898, green: 0.773, blue: 0.329, alpha: 1)
-            case .green: UIColor(red: 0.404, green: 0.788, blue: 0.525, alpha: 1)
-            case .teal: UIColor(red: 0.000, green: 0.784, blue: 0.847, alpha: 1)
-            case .blue: UIColor(red: 0.333, green: 0.612, blue: 0.914, alpha: 1)
-            case .purple: UIColor(red: 0.698, green: 0.529, blue: 0.882, alpha: 1)
-            case .pink: UIColor(red: 0.890, green: 0.482, blue: 0.639, alpha: 1)
+            case .red: UIColor(red: 0.820, green: 0.451, blue: 0.443, alpha: 1)
+            case .orange: UIColor(red: 0.871, green: 0.600, blue: 0.412, alpha: 1)
+            case .yellow: UIColor(red: 0.910, green: 0.765, blue: 0.396, alpha: 1)
+            case .green: UIColor(red: 0.502, green: 0.761, blue: 0.612, alpha: 1)
+            case .teal: UIColor(red: 0.435, green: 0.757, blue: 0.773, alpha: 1)
+            case .blue: UIColor(red: 0.376, green: 0.624, blue: 0.824, alpha: 1)
+            case .purple: UIColor(red: 0.663, green: 0.557, blue: 0.851, alpha: 1)
+            case .pink: UIColor(red: 0.831, green: 0.522, blue: 0.671, alpha: 1)
             case .white: UIColor(red: 0.875, green: 0.871, blue: 0.859, alpha: 1)
             case .gray: UIColor(red: 0.584, green: 0.596, blue: 0.616, alpha: 1)
             case .black: UIColor(red: 0.471, green: 0.467, blue: 0.451, alpha: 1)
