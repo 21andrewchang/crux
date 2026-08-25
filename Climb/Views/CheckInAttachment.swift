@@ -249,6 +249,13 @@ final class CheckInCardView: UIView {
         accessibilityHint = "Opens the check-in."
     }
 
+    /// One ink for the whole summary row — icon, question and answer alike. A step
+    /// between the two sides is what a table normally wants, and this is not a table:
+    /// it is four lines of receipt under a number that has already said the thing. Split
+    /// across it and the card grows a dark left edge and a bright right one, which reads
+    /// as two columns that have come apart rather than as four pairs.
+    private static let rowInk: CGFloat = 0.50
+
     private func makeSummaryRow(_ field: CheckIn.Field) -> UIView {
         // A square box each, at one point size: symbols are drawn to wildly different
         // widths, and left to themselves they sit at four different sizes down four
@@ -258,7 +265,7 @@ final class CheckInCardView: UIView {
         let icon = UIImageView(image: UIImage(
             systemName: field.icon,
             withConfiguration: UIImage.SymbolConfiguration(pointSize: metrics.scaledValue(for: 13))))
-        icon.tintColor = UIColor.white.withAlphaComponent(0.45)
+        icon.tintColor = UIColor.white.withAlphaComponent(Self.rowInk)
         icon.contentMode = .center
         icon.setContentHuggingPriority(.required, for: .horizontal)
         icon.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -269,12 +276,12 @@ final class CheckInCardView: UIView {
         name.text = field.title
         name.font = .preferredFont(forTextStyle: .subheadline)
         name.adjustsFontForContentSizeCategory = true
-        name.textColor = UIColor.white.withAlphaComponent(0.45)
+        name.textColor = UIColor.white.withAlphaComponent(Self.rowInk)
 
         let value = UILabel()
         value.font = .preferredFont(forTextStyle: .subheadline)
         value.adjustsFontForContentSizeCategory = true
-        value.textColor = UIColor.white.withAlphaComponent(0.8)
+        value.textColor = UIColor.white.withAlphaComponent(Self.rowInk)
         value.textAlignment = .right
         values.append(value)
 
@@ -330,9 +337,10 @@ final class CheckInCardView: UIView {
         for (index, field) in CheckIn.fields.enumerated() {
             let answer = answers.indices.contains(index) ? answers[index] : CheckIn.unanswered
             values[index].text = field.options.indices.contains(answer) ? field.options[answer] : "—"
-            // Coloured by how good the answer was, along the same ramp the flow uses.
-            values[index].textColor = field.score(for: answer).map(CheckIn.uiTint(forQuality:))
-                ?? UIColor.white.withAlphaComponent(0.8)
+            // Neutral, always. Four tinted words under a tinted score is the same
+            // verdict said five times, and the repetition is what read as confetti.
+            // The score carries the colour on this card; nothing else does.
+            values[index].textColor = UIColor.white.withAlphaComponent(Self.rowInk)
         }
         summary.isHidden = verdict == nil
     }

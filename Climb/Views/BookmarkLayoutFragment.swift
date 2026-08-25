@@ -16,8 +16,14 @@ final class BookmarkLayoutFragment: NSTextLayoutFragment {
         let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
         // A comment bubble: the clearest "there's a note here" glyph SF Symbols has.
         // The plain variant — interior text lines turn to mud at marker size.
+        //
+        // Neutral rather than the yellow it wore. Every clip carries the identical
+        // mark, so the colour was distinguishing nothing — and it was the second
+        // colour system running down a note's left margin, against climb dots that
+        // are referential and have no other carrier. The gutter affords one. The
+        // glyph and its own column already say "clip"; the yellow only said it louder.
         return UIImage(systemName: "bubble.left.fill", withConfiguration: config)!
-            .withTintColor(.systemYellow, renderingMode: .alwaysOriginal)
+            .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
     }()
 
     /// The first note line under its row.

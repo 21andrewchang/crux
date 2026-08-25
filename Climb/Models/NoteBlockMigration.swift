@@ -14,13 +14,18 @@ import SwiftData
 /// the page's list.
 enum NoteBlockMigration {
 
+    /// Bumped whenever the parser changes what it produces. A session built by an
+    /// older one has its tree thrown away and read again — the tree is derived from
+    /// `bodyText`, which is untouched, so rebuilding costs nothing but the parse.
+    static let version = 2
+
     /// Builds the tree for every session that hasn't got one yet.
     @discardableResult
     static func run(in context: ModelContext) throws -> Int {
         let sessions = try context.fetch(FetchDescriptor<ClimbSession>())
         let climbs = try context.fetch(FetchDescriptor<Climb>())
         var built = 0
-        for session in sessions where !session.didBuildBlocks {
+        for session in sessions where session.blocksVersion < version {
             build(for: session, in: context, library: climbs)
             built += 1
         }
@@ -30,6 +35,11 @@ enum NoteBlockMigration {
     /// Reads one session's pages. Safe to call again after clearing `blocks` and
     /// `didBuildBlocks` — nothing outside the tree is written.
     static func build(for session: ClimbSession, in context: ModelContext, library: [Climb]) {
+        // Whatever a previous parser made of this note goes first. Nothing outside the
+        // tree is touched, so this is only ever throwing away a derived reading.
+        for block in session.blocks { context.delete(block) }
+        session.blocks = []
+
         // Resolve only, never create: a heading that doesn't match a saved climb keeps
         // its name as the block's text and links to nothing. Making 70-odd library
         // climbs out of old headings is a decision to take deliberately, with the
@@ -44,13 +54,18 @@ enum NoteBlockMigration {
                               ids: session.attachmentIDs(for: tab),
                               tab: tab,
                               attempt: { session.attempt(with: $0) },
-                              climb: { byName[$0.lowercased()] })
-            for block in roots {
-                block.session = session
-                context.insert(block)
-            }
+                              climb: { byName[$0.lowercased()] },
+                              // Every block joins the context the moment it is made,
+                              // not just the roots. Inserting only the roots left the
+                              // children outside the store, so an attempt came back
+                              // with no parent and read as the section's rather than
+                              // its climb's — which is what numbered them 1..23 across
+                              // the whole page instead of 1..7 under each climb.
+                              insert: { context.insert($0) })
+            for block in roots { block.session = session }
         }
         session.didBuildBlocks = true
+        session.blocksVersion = version
     }
 
     /// One page's top-level blocks, in order. Children hang off them.
@@ -58,8 +73,13 @@ enum NoteBlockMigration {
                       ids: [UUID],
                       tab: NoteTab,
                       attempt: (UUID) -> Attempt?,
-                      climb: (String) -> Climb?) -> [NoteBlock] {
+                      climb: (String) -> Climb?,
+                      insert: (NoteBlock) -> Void = { _ in }) -> [NoteBlock] {
         var roots: [NoteBlock] = []
+        /// How many children each parent has taken so far. Counted here rather than
+        /// read back off `parent.children`: that is a relationship the store manages,
+        /// and it is not a reliable counter mid-build.
+        var filed: [ObjectIdentifier: Int] = [:]
         var section: NoteBlock?
         var currentClimb: NoteBlock?
         var idIndex = 0
@@ -72,10 +92,14 @@ enum NoteBlockMigration {
         /// Files a block under the innermost thing open, and hands back the parent it
         /// was filed under so nothing has to reach for `roots` twice.
         func file(_ block: NoteBlock, under parent: NoteBlock?) {
+            insert(block)
             if let parent {
-                block.order = parent.children.count
+                let key = ObjectIdentifier(parent)
+                block.order = filed[key, default: 0]
+                filed[key] = block.order + 1
+                // One side only: the store keeps `children` in step as the inverse.
+                // Setting both by hand is what filed some blocks twice.
                 block.parent = parent
-                parent.children.append(block)
             } else {
                 block.order = roots.count
                 roots.append(block)

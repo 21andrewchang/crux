@@ -104,9 +104,15 @@ enum SectionChevron {
 /// The tally a climb heading carries at its trailing edge: the attempts filed under
 /// it, right-aligned against its chevron.
 enum HeadingCount {
+    /// The same ink as the chevron it is right-aligned against. The count and the
+    /// chevron are one control at the heading's trailing edge — a step between them
+    /// read as the number being a thing you were meant to look at, which it is not.
     static let attributes: [NSAttributedString.Key: Any] = [
-        .font: UIFont.systemFont(ofSize: 13),
-        .foregroundColor: UIColor.secondaryLabel,
+        // Medium rather than regular: at tertiary strength a regular 13 goes wiry, and
+        // the count is a number — thin digits at low contrast are the first thing to
+        // fall apart. The weight buys back what the dimming costs.
+        .font: UIFont.systemFont(ofSize: 13, weight: .medium),
+        .foregroundColor: UIColor.tertiaryLabel,
     ]
 
     /// Right-aligned against the chevron, centred on the heading's line.

@@ -92,47 +92,73 @@ final class ClimbHeaderLayoutFragment: NSTextLayoutFragment {
 
 /// Maps a climb's name to the hold colour it is named after. Anything with no colour
 /// word in it — "Cave Traverse", "The Arete" — comes back gray.
+///
+/// Eight hues and three neutrals, with every other colour word bucketed into them:
+/// lime and olive are green, turquoise and aqua are teal, navy and sky are blue, brown
+/// and tan are orange, indigo and violet are purple. A gym that tapes both blue and
+/// navy gets one blue here and the names still read differently, which is how a fixed
+/// palette behaves anywhere it is used.
+///
+/// The buckets are the point. Twenty-one entries meant a session note could show eight
+/// climbs in eight colours that were each *nearly* another one — a navy next to a blue,
+/// a mint next to a teal — which reads as noise rather than as a set. Collapsing them
+/// makes colours repeat down a page, and repetition is what a dense page needs to stay
+/// calm: eleven of the same blue reads as a group, eleven slightly different blues do
+/// not.
+///
+/// Volume is the other half. These sit at a flat 0.135 chroma in OKLCH, against the
+/// 0.18–0.23 the iOS system colours here before them arrive at — those are tuned to be
+/// seen on white at arm's length, and against pure black they shout. Lightness is left
+/// alone, because a yellow held down to a blue's lightness stops being yellow.
 enum ClimbTint {
-    static let fallback = UIColor.systemGray
+    /// The set. Eleven swatches, and nothing outside them.
+    enum Swatch: String, CaseIterable {
+        case red, orange, yellow, green, teal, blue, purple, pink
+        case white, gray, black
 
-    /// Tuned for black: every entry has to stay legible as both a 22%-alpha fill and as
-    /// label text on top of it, which is why "black" is a light gray and not black.
-    private static let colors: [String: UIColor] = [
-        "red": .systemRed,
-        "crimson": .systemRed,
-        "orange": .systemOrange,
-        "yellow": .systemYellow,
-        "gold": .systemYellow,
-        "green": .systemGreen,
-        "lime": UIColor(red: 0.62, green: 0.90, blue: 0.25, alpha: 1),
-        "mint": .systemMint,
-        "teal": .systemTeal,
-        "cyan": .systemCyan,
-        "aqua": .systemCyan,
-        "turquoise": .systemTeal,
-        "blue": .systemBlue,
-        "navy": UIColor(red: 0.35, green: 0.48, blue: 0.95, alpha: 1),
-        "indigo": .systemIndigo,
-        "purple": .systemPurple,
-        "violet": .systemPurple,
-        "pink": .systemPink,
-        "magenta": .systemPink,
-        "salmon": UIColor(red: 1.0, green: 0.55, blue: 0.45, alpha: 1),
-        "brown": .systemBrown,
-        "tan": .systemBrown,
-        "beige": UIColor(red: 0.85, green: 0.78, blue: 0.62, alpha: 1),
-        "cream": UIColor(red: 0.93, green: 0.90, blue: 0.78, alpha: 1),
-        "white": UIColor(white: 0.92, alpha: 1),
-        "black": UIColor(white: 0.62, alpha: 1),
-        "gray": .systemGray,
-        "grey": .systemGray,
-        "silver": UIColor(white: 0.75, alpha: 1),
+        /// Tuned for black: every entry has to stay legible as both a 22%-alpha fill and
+        /// as label text on top of it, which is why `black` is a light gray and not
+        /// black — it is the name of the tape, not an instruction to the renderer.
+        var color: UIColor {
+            switch self {
+            case .red: UIColor(red: 0.847, green: 0.431, blue: 0.384, alpha: 1)
+            case .orange: UIColor(red: 0.910, green: 0.584, blue: 0.290, alpha: 1)
+            case .yellow: UIColor(red: 0.898, green: 0.773, blue: 0.329, alpha: 1)
+            case .green: UIColor(red: 0.404, green: 0.788, blue: 0.525, alpha: 1)
+            case .teal: UIColor(red: 0.000, green: 0.784, blue: 0.847, alpha: 1)
+            case .blue: UIColor(red: 0.333, green: 0.612, blue: 0.914, alpha: 1)
+            case .purple: UIColor(red: 0.698, green: 0.529, blue: 0.882, alpha: 1)
+            case .pink: UIColor(red: 0.890, green: 0.482, blue: 0.639, alpha: 1)
+            case .white: UIColor(red: 0.875, green: 0.871, blue: 0.859, alpha: 1)
+            case .gray: UIColor(red: 0.584, green: 0.596, blue: 0.616, alpha: 1)
+            case .black: UIColor(red: 0.471, green: 0.467, blue: 0.451, alpha: 1)
+            }
+        }
+    }
+
+    static let fallback = Swatch.gray.color
+
+    /// Every word that means a swatch, including the ones that mean it loosely.
+    private static let colors: [String: Swatch] = [
+        "red": .red, "crimson": .red, "scarlet": .red, "maroon": .red,
+        "orange": .orange, "salmon": .orange, "coral": .orange, "peach": .orange,
+        "brown": .orange, "tan": .orange, "beige": .orange, "bronze": .orange,
+        "yellow": .yellow, "gold": .yellow, "cream": .yellow,
+        "green": .green, "lime": .green, "olive": .green, "mint": .green,
+        "chartreuse": .green, "emerald": .green,
+        "teal": .teal, "turquoise": .teal, "aqua": .teal, "cyan": .teal,
+        "blue": .blue, "navy": .blue, "sky": .blue, "azure": .blue, "cobalt": .blue,
+        "purple": .purple, "violet": .purple, "lavender": .purple, "indigo": .purple,
+        "pink": .pink, "magenta": .pink, "fuchsia": .pink, "rose": .pink,
+        "white": .white, "ivory": .white,
+        "gray": .gray, "grey": .gray, "silver": .gray,
+        "black": .black,
     ]
 
     /// First colour word wins: "Blue V4" and "V4 blue slab" both read as blue.
     static func color(for name: String) -> UIColor {
         for word in name.lowercased().split(whereSeparator: { !$0.isLetter }) {
-            if let color = colors[String(word)] { return color }
+            if let swatch = colors[String(word)] { return swatch.color }
         }
         return fallback
     }

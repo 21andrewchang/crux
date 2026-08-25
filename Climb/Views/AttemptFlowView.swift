@@ -62,6 +62,9 @@ struct AttemptFlowView: View {
             case .review:
                 // The same page an attempt opens to from the note, over the attempt
                 // that was just saved — plus the controls that only a fresh take has.
+                // Never nothing: an empty branch here renders as a blank sheet, which
+                // is indistinguishable from the app having died on you.
+                if attempt() == nil { Color.black.ignoresSafeArea() }
                 if let attempt = attempt() {
                     AttemptDetailView(
                         attempt: attempt,

@@ -201,11 +201,9 @@ struct CheckInFlow: View {
                         Text(question.title)
                         Spacer(minLength: 12)
                         Text(question.options[answers[field]])
-                            .foregroundStyle(question.score(for: answers[field])
-                                .map(CheckIn.tint(forQuality:)) ?? .white.opacity(0.8))
                     }
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.45))
+                    .foregroundStyle(.white.opacity(0.50))
                 }
             }
         }
@@ -328,65 +326,50 @@ struct CheckInFlow: View {
 }
 
 extension CheckIn {
-    /// How good an answer was, as one of five: blue, green, yellow, orange, red, taken
-    /// straight out of the hold table a climb tag is tinted from rather than picked
-    /// again here. A green that only appeared on this card would be a colour the app
-    /// has to explain; the same green a green climb is tagged in is one it already has.
+    /// How good an answer was, as one of five, off `Readiness.ramp`.
     ///
-    /// Blue sits past green, which is not how a risk scale works — nothing is safer
-    /// than safe — but is exactly how a rank works, and the app has already taught this
-    /// one: `GradeTier` runs bronze, silver, gold, platinum, diamond blue, elite purple
-    /// and on to ruby and pearl,
-    /// so blue already means the tier above around here. It is worth the exception
-    /// because five answers on four colours wastes the top step: green covering both
-    /// the best answer and the merely good one is the card declining to tell you the
-    /// difference between a full night and nearly enough.
+    /// These used to come straight out of the hold table a climb tag is tinted from,
+    /// on the argument that a green the app already had was cheaper than a green it
+    /// had to explain. What that actually bought was a card where the app's verdict on
+    /// your night's sleep is drawn in the exact green a green climb is tagged in — so
+    /// the screen lost the one distinction worth keeping, between what Crux thinks and
+    /// what colour the tape was. The ramp is that distinction, restored.
     ///
-    /// Five steps rather than a blend between them. A ramp put every answer on its own
-    /// slightly different colour, and the ones that landed between yellow and green
-    /// came out lime — a colour that reads as its own verdict rather than as a point on
-    /// the way to one.
+    /// Five steps rather than a blend between them. A continuous ramp put every answer
+    /// on its own slightly different colour, and the ones that landed between yellow
+    /// and green came out lime — a colour that reads as its own verdict rather than as
+    /// a point on the way to one.
     static func tint(forQuality quality: Double) -> Color {
-        Color(uiColor: uiTint(forQuality: quality))
+        Readiness.ramp[Readiness.step(for: quality)]
     }
 
     static func uiTint(forQuality quality: Double) -> UIColor {
-        ClimbTint.color(for: hold(forQuality: quality))
+        Readiness.uiRamp[Readiness.step(for: quality)]
     }
 
-    private static func hold(forQuality quality: Double) -> String {
-        switch quality {
-        // Blue only at the top, and only exactly at it: it is a rank rather than a
-        // reading, so it has to be the answer nothing beats and not merely a good one.
-        case 0.99...: "blue"
-        case 0.75..<0.99: "green"
-        case 0.50..<0.75: "yellow"
-        case 0.25..<0.50: "orange"
-        default: "red"
-        }
-    }
 }
 
 extension CheckIn.Band {
-    /// The same five colours the answers are drawn in, off the same hold table: the
-    /// number and the rows under it are one scale, so a card of blue answers adds up
-    /// to a blue number and you can see that it does without reading either.
+    /// The same five the answers are drawn in: the number and the rows under it are one
+    /// scale, so a card of green answers adds up to a green number and you can see that
+    /// it does without reading either.
     ///
     /// Meaning, not decoration — it is the one thing on the screen you should be able
-    /// to read without reading it.
-    var tint: Color {
-        Color(uiColor: ClimbTint.color(for: hold))
-    }
+    /// to read without reading it. That is also why the number stays coloured at 96pt
+    /// and the ramp is set at the chroma it is: the verdict has to arrive before the
+    /// words do, without arriving as an alarm.
+    var tint: Color { Readiness.ramp[step] }
 
-    private var hold: String {
+    var uiTint: UIColor { Readiness.uiRamp[step] }
+
+    /// Worst first, the order the ramp is written in.
+    private var step: Int {
         switch self {
-        case .send: "blue"
-        case .good: "green"
-        case .easy: "yellow"
-        case .light: "orange"
-        case .rest: "red"
+        case .rest: 0
+        case .light: 1
+        case .easy: 2
+        case .good: 3
+        case .send: 4
         }
     }
-
-    var uiTint: UIColor { UIColor(tint) }
 }

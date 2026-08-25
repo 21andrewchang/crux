@@ -183,7 +183,7 @@ struct ClimbDetailView: View {
             ForEach(HoldDetector.supportedColors, id: \.self) { name in
                 let isSelected = name == climb.routeColorName
                 Circle()
-                    .fill(Self.chipColors[name] ?? .gray)
+                    .fill(Self.chipColor(name))
                     .frame(width: 20, height: 20)
                     .overlay(Circle().strokeBorder(.white, lineWidth: isSelected ? 2 : 0))
                     .opacity(isSelected ? 1 : 0.4)
@@ -192,10 +192,13 @@ struct ClimbDetailView: View {
         }
     }
 
-    private static let chipColors: [String: Color] = [
-        "red": .red, "orange": .orange, "yellow": .yellow, "green": .green,
-        "blue": .blue, "purple": .purple, "pink": .pink,
-    ]
+    /// The detector's chips, off the one hold palette rather than a second table of
+    /// their own. These used to be raw SwiftUI colours, so the chip you tapped to say
+    /// "this route is blue" was a different blue from the one the climb was then drawn
+    /// in — the same concept rendered two ways, a few hundred lines apart.
+    private static func chipColor(_ name: String) -> Color {
+        Color(ClimbTint.color(for: name))
+    }
 
     /// Detection color words map onto the same name convention the tag tint uses:
     /// "Blue V4" detects blue without asking. Off-palette words fold into the nearest

@@ -31,6 +31,9 @@ final class NoteBlock {
 
     /// Whether this block's children are drawn. A fold is now nothing but this: the
     /// children aren't rendered. No hidden text, so no caret can land in them.
+    ///
+    /// Persisted, and the only thing that changes it is someone tapping a heading.
+    /// Sections and climbs open by default; an attempt starts shut — see `init`.
     var isFolded: Bool = false
 
     /// Which page of the note this block is on. `NoteTab.rawValue`; only meaningful on
@@ -61,6 +64,11 @@ final class NoteBlock {
         self.tabRaw = tab.rawValue
         self.order = order
         self.text = text
+        // An attempt starts shut and everything else starts open. A go is a row plus
+        // whatever was written under it, and the row is the part you scan — a session
+        // with twenty attempts open is a page you have to scroll past rather than read.
+        // A climb is the opposite: it is the thing you came to the page for.
+        self.isFolded = kind == .attempt
     }
 
     /// What a block is. Raw strings rather than an integer so a store dumped to SQL
@@ -100,5 +108,25 @@ final class NoteBlock {
     /// What `Attempt.climb` is set from, rather than read off the note.
     var owningClimb: Climb? {
         kind == .climb ? climb : parent?.climb
+    }
+}
+
+extension NoteBlock {
+    /// The attempt block standing for `id`, anywhere under these roots.
+    static func find(attempt id: UUID, under roots: [NoteBlock]) -> NoteBlock? {
+        for block in roots {
+            if block.kind == .attempt, block.attempt?.id == id { return block }
+            if let found = find(attempt: id, under: block.orderedChildren) { return found }
+        }
+        return nil
+    }
+
+    /// This go's number within its own climb — "Attempt 3" of Blue V4, not the 23rd
+    /// attempt of the session. Counted off the tree, which is the only thing that
+    /// knows which climb a go belongs to now.
+    var attemptOrdinal: Int {
+        guard let siblings = parent?.orderedChildren else { return 1 }
+        let attempts = siblings.filter { $0.kind == .attempt }
+        return (attempts.firstIndex { $0.id == id } ?? 0) + 1
     }
 }

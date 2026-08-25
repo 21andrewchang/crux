@@ -51,6 +51,10 @@ final class ClimbSession {
     /// once, so reopening a note doesn't build a second copy of its tree.
     var didBuildBlocks: Bool = false
 
+    /// Which parser built them. Below `NoteBlockMigration.version` the tree is read
+    /// again from `bodyText`, so fixing the parser fixes every note already built.
+    var blocksVersion: Int = 0
+
     /// The check-in's answers, one index into `CheckIn.fields[n].options` per
     /// question, `CheckIn.unanswered` for one not answered yet. Empty on a session
     /// from before the card existed, which reads as all four unanswered.

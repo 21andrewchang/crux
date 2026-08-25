@@ -290,15 +290,15 @@ final class AttemptRowView: UIView {
         ])
     }
 
-    /// The same mark the clips themselves carry in their gutter, held back to a
-    /// fraction of its yellow: down here it is a label on a count, not a link to
-    /// follow, and at full strength it pulled the eye off the name above it.
-    private static let clipGlyphAlpha: CGFloat = 0.55
+    /// The same mark the clips themselves carry in their gutter, held back a little:
+    /// down here it is a label on a count, not a link to follow, and at full strength
+    /// it pulled the eye off the name above it.
+    private static let clipGlyphAlpha: CGFloat = 0.75
 
     private static let clipGlyph: UIImage = {
         let configuration = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
         let mark = UIImage(systemName: "bubble.left.fill", withConfiguration: configuration)!
-            .withTintColor(.systemYellow, renderingMode: .alwaysOriginal)
+            .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
         // Drawn down rather than tinted down: an alpha carried on the tint colour is
         // not honoured the same way everywhere a symbol is composed.
         return UIGraphicsImageRenderer(size: mark.size).image { _ in

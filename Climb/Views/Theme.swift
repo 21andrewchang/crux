@@ -245,3 +245,76 @@ extension View {
             .listRowSeparator(.hidden)
     }
 }
+
+/// Readiness as a ramp rather than as five colours.
+///
+/// The check-in used to take its five steps straight out of `ClimbTint`, on the
+/// argument that a green the app already had was cheaper than a green it had to
+/// explain. The cost of that turned out to be the thing the borrowing was meant to
+/// buy: if a good night's sleep is drawn in exactly the green a green climb is tagged
+/// in, the screen has no way left to say which marks are the app's verdict and which
+/// are facts about the wall. One of them is Crux talking; the other is tape.
+///
+/// So readiness gets its own five, built as a ramp instead of picked as colours: hue
+/// turns steadily from red through amber to green and lightness climbs with it, which
+/// is what makes the order readable without a legend. A scale is a thing you can see
+/// the direction of; five unrelated hues is a legend you have to learn.
+///
+/// It does not dodge the grade ladder's hues, and it went through a version that did.
+/// That version desaturated the whole ramp to a third of everything else's chroma on
+/// the theory that hue was already spoken for — the metals cover warm orange through
+/// blue, purple, red and white, and the hold table covers the rest — and what came
+/// back was a card with no blood in it. The theory was wrong, because hue is not the
+/// only axis this app has. A rank is drawn with a gradient and, at the top, flake: it
+/// is a *material*, not a colour, and a flat green and a metallic green are already
+/// different classes of thing before hue is considered at all. Readiness is flat. That
+/// is the whole separation, and it costs nothing.
+///
+/// What actually fixed the rainbow was trimming how much of the card gets colour at
+/// all, rather than draining the colour itself. The score keeps it, in full — it is
+/// the one thing on the screen you should be able to read without reading it. The four
+/// answer rows underneath gave up theirs entirely: four small tinted words under a big
+/// tinted number is the same verdict said five times, and it was the repetition that
+/// read as confetti, not the saturation. One coloured thing per card.
+///
+/// With the tint gone from the rows, contrast has to do the work it was doing — the
+/// answer is the content and the question is the scaffolding, so they are set a long
+/// way apart on the neutral ladder rather than a half-step.
+///
+/// The volume is set where Notion and Linear set theirs: chroma pinned around 0.13 in
+/// OKLCH across every step, against the 0.17–0.23 iOS system colours arrive at. That is
+/// the difference between a palette that names its colours and one that shouts them —
+/// both of those apps are unmistakably coloured and neither has a single loud swatch in
+/// it, and the mechanism is entirely this one number. The lightness band is kept narrow
+/// for the same reason, wide enough to carry the order and no wider.
+///
+/// `send` is also deliberately held off the top of that band. At L* 0.865 a green this
+/// clean goes neon, which is a different failure from being loud and is not fixed by
+/// dropping chroma.
+enum Readiness {
+    /// The ramp, worst first, matching the order `CheckIn.Band` runs in.
+    static let ramp: [Color] = [
+        Color(red: 0.839, green: 0.439, blue: 0.412),   // rest   · L* 0.66  C* 0.130
+        Color(red: 0.871, green: 0.549, blue: 0.318),   // light  · L* 0.71  C* 0.125
+        Color(red: 0.835, green: 0.706, blue: 0.286),   // easy   · L* 0.78  C* 0.130
+        Color(red: 0.490, green: 0.737, blue: 0.439),   // good   · L* 0.73  C* 0.125
+        Color(red: 0.431, green: 0.839, blue: 0.651),   // send   · L* 0.80  C* 0.120
+    ]
+
+
+    static let uiRamp: [UIColor] = ramp.map(UIColor.init)
+
+    /// Where a 0–1 quality lands on the ramp. Five steps rather than a blend between
+    /// them, for the reason the five answers are five: a value halfway between two
+    /// steps is a colour that reads as its own verdict rather than as a point on the
+    /// way to one.
+    static func step(for quality: Double) -> Int {
+        switch quality {
+        case 0.99...: 4
+        case 0.75..<0.99: 3
+        case 0.50..<0.75: 2
+        case 0.25..<0.50: 1
+        default: 0
+        }
+    }
+}
