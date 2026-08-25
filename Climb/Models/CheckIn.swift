@@ -215,9 +215,13 @@ enum CheckIn {
         // the colour if that is easier: an orange finger or a red one stops the
         // session, a yellow one does not.
         if answers[fingers] >= 3 {
+            // `.rest`, not `.light`: this is the strongest thing the card ever says,
+            // and it has to be drawn as such. Filed under the lighter band it came out
+            // in the muted red — the same step a merely middling day gets — which is
+            // the card whispering the one verdict it should not whisper.
             return Verdict(headline: "Fingers first",
                            advice: "No hangboard, no small crimps. Feet and movement, or take the day.",
-                           band: .light)
+                           band: .rest)
         }
 
         let band = band(for: score)

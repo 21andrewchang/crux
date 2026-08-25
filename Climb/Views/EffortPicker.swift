@@ -15,7 +15,11 @@ struct EffortButton: View {
                     .frame(width: 10, height: 10)
                 Text(effort?.label ?? "Effort")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(effort?.color ?? .white)
+                    // The word stays `paper` whatever the rating is. The dot beside it
+                    // already carries the colour, and the low end of the ramp is a dark
+                    // neutral by design — set in it, "Easy" was a grey word on glass
+                    // and barely there.
+                    .foregroundStyle(Color.paper)
             }
             .padding(.horizontal, 16)
             .frame(height: 48)

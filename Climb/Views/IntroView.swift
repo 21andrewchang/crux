@@ -547,7 +547,7 @@ private struct ClipSlide: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.35))
                     .frame(height: 8)
-                Capsule().fill(.white)
+                Capsule().fill(Color.paper)
                     .frame(width: max(8, progress * geo.size.width), height: 8)
                 let centre = min(max(min(max(Self.clip.centre / span, 0), 1) * geo.size.width, 5.5),
                                  geo.size.width - 5.5)

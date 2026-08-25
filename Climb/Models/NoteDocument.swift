@@ -110,6 +110,15 @@ enum NoteDocument {
     /// A step off full strength: the name is a label on the stretch of note under it,
     /// and at full colour it shouted over the attempts it heads. The dot before it is
     /// drawn at the same strength, so mark and name read as one thing.
+    /// How far a climb heading's text is let down from `paper`. It used to be how far
+    /// the *tape colour* was let down — a heading was drawn in the climb's own hue.
+    ///
+    /// That colour is gone from every heading and every list. The climb is not the
+    /// concern; what you are working on it is. And "Blue V4" already says blue, so
+    /// painting it too says the same thing twice and spends a hue to do it — which is
+    /// exactly the rule KAYA follows, colour on the map where it locates a wall and
+    /// plain white text in every list underneath. Tape keeps one mark: the dot at the
+    /// head of the line, which is drawn at full strength.
     static let headerTintAlpha: CGFloat = 0.85
 
     /// The name reads in the climb's colour, with a dot of that colour drawn before it
@@ -986,7 +995,7 @@ enum NoteDocument {
         let headingStarts = (headings + sections).map(\.location).sorted()
         for line in headings {
             let name = headingName(text.substring(with: line))
-            var attributes = headerAttributes(tint: ClimbTint.color(for: name))
+            var attributes = headerAttributes(tint: UIColor(white: 0.92, alpha: 1))
             // The gap before the next climb, hung on the bottom of this one's group —
             // the last line before the heading that ends it. Nothing is hung on the
             // final group in the note: there is nothing under it to be clear of.

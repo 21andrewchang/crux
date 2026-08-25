@@ -108,7 +108,7 @@ struct PaywallView: View {
             ForEach(["Blue V5", "Yellow V6", "Comp slab V4"], id: \.self) { climb in
                 HStack(spacing: 10) {
                     Circle()
-                        .fill(Color.routeHold)
+                        .fill(Color.focusYellow)
                         .frame(width: 8, height: 8)
                     Text(climb)
                         .font(.subheadline)

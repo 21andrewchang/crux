@@ -440,7 +440,7 @@ private struct Ruler<Readout: View>: View {
                              startPoint: .leading, endPoint: .trailing))
         .overlay {
             Capsule()
-                .fill(Color.white)
+                .fill(Color.paper)
                 .frame(width: 3, height: 48)
                 .offset(y: -28)
         }

@@ -547,7 +547,7 @@ struct AttemptPlayerView<Footer: View>: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.35))
                     .frame(height: 8)
-                Capsule().fill(.white)
+                Capsule().fill(Color.paper)
                     .frame(width: max(8, progress * geo.size.width), height: 8)
                 // A bookmark for every note. Tapping one opens that note; the padded
                 // frame keeps it hittable, and a child gesture outranks the scrub

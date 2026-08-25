@@ -55,7 +55,7 @@ struct SearchResultsView: View {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 if let name = result.climbName {
                     Circle()
-                        .fill(Color(ClimbTint.color(for: name)).opacity(NoteDocument.headerTintAlpha))
+                        .fill(Color.paper.opacity(NoteDocument.headerTintAlpha))
                         .frame(width: 7, height: 7)
                         // Baseline-aligned text puts a dot on the cap line; this drops
                         // it to the middle of the word beside it.
@@ -119,7 +119,7 @@ struct SearchResultsView: View {
                   let upper = AttributedString.Index(range.upperBound, within: attributed) else { continue }
             attributed[lower..<upper].font = font.weight(.semibold)
             attributed[lower..<upper].foregroundColor = .paper
-            attributed[lower..<upper].backgroundColor = Color.routeHold.opacity(0.24)
+            attributed[lower..<upper].backgroundColor = Color.focusYellow.opacity(0.24)
         }
         return attributed
     }

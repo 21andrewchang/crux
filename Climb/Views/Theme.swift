@@ -1,20 +1,129 @@
 import CoreGraphics
 import SwiftUI
+import UIKit
 
 /// One surface for the whole app: pure black, no separators, no card fills. Anything
 /// that needs to read as a distinct block lifts off the background by a few percent
 /// rather than by a line around it.
 extension Color {
-    static let surface = Color.white.opacity(0.07)
+    // MARK: The neutrals
+    //
+    // Five steps, and everything that is not saying something is drawn in one of them.
+    // The app had about thirty greys before this — eight `white:` literals, nineteen
+    // opacities, and Apple's own four-step label ramp on top — which is why the same
+    // "faint" read differently on three pages. Apple's ramp is the one to watch for:
+    // `.secondary` and friends resolve against the system's background, not against
+    // black, so they were never the colour they looked like here.
 
+    /// The ground. Every screen in the app sits on this and nothing else.
+    static let ink = Color.black
+
+    /// A card: one step off the ground, no border. What used to be 0.06, 0.062 and
+    /// 0.07 in three different files.
+    static let raise = Color(white: 0.06)
+
+    /// Hairlines, dividers, the edge of a chip. Never text.
+    static let hairline = Color(white: 0.12)
+
+    /// Everything supporting: labels, captions, the question above an answer. Two text
+    /// steps rather than four — something that needs to be quieter than this probably
+    /// should not be on the screen.
+    static let dim = Color(red: 0.549, green: 0.545, blue: 0.518)
+
+    /// Primary text. Names, answers, numbers, anything you actually read.
+    ///
     /// White, a few percent off. Pure white on pure black is a harder edge than any
     /// screen needs — text glares and a filled button reads as a light source rather
-    /// than as a surface. Everything that would have been `.white` is this instead.
+    /// than as a surface.
     static let paper = Color(white: 0.92)
 
-    /// The yellow the hold detector paints a route in — the loading screen's wall is
-    /// set in it, and anything else that stands for a route should be too.
-    static let routeHold = Color(red: 0.925, green: 0.835, blue: 0.31)
+    /// Kept while call sites move over; `raise` is the one to use.
+    static let surface = Color.white.opacity(0.07)
+
+    // MARK: The pointer
+
+    /// The one accent, and it has exactly one meaning: **Crux is talking, act on
+    /// this.** The focus on the camera, the mark on a clip, the single figure in a
+    /// summary that is off your normal.
+    ///
+    /// Yellow because yellow already means something: a highlighter, and the middle
+    /// light. Red stops you, green sends you, and yellow says *look here, slow down* —
+    /// which is the whole of what this colour is for. It is the third of the analytical
+    /// three, not a decoration picked to be visible.
+    ///
+    /// A signal yellow rather than the gold it was, and the difference is the point.
+    /// Linear's tape yellow is a warm, muted gold; this is pure — full value, almost no
+    /// blue in it — so the two separate on brightness and purity even though their hues
+    /// are only a couple of degrees apart. That is the two families doing their job:
+    /// analytical colours are the plain, saturated versions everybody reads without a
+    /// legend, and tape gets the tinted ones.
+    ///
+    /// They also never take the same form. Tape is a filled circle at the head of a
+    /// climb; this is a bubble glyph on a clip and text on the camera. Same hue family,
+    /// different shapes, different places.
+    ///
+    /// Nothing else in the app is allowed to be this colour. That scarcity is the whole
+    /// mechanism: the day a second thing borrows it, the first thing stops meaning
+    /// anything.
+    static let focusYellow = Color(red: 1.000, green: 0.875, blue: 0.169)
+}
+
+/// Crux runs two colour families on purpose, and they are meant to read as different
+/// *kinds* of colour rather than as different hues.
+///
+/// **Analytical** — `Readiness` and `focusYellow`. The standard red, green and yellow
+/// everyone already reads without a legend: a warning, a go-ahead, a pointer. Plain,
+/// semantic, instrument colours. These are Crux's own voice.
+///
+/// **Climb** — `Exertion` and `ClimbTint`. Softer and more chromatic, nearer a pastel.
+/// These describe the climbing itself, which is not a diagnosis and should not be
+/// dressed as one.
+///
+/// Keeping the two apart is what lets effort have a colour at all. A red effort pill
+/// would say "bad" in a language the app already uses to mean back off; a violet one
+/// cannot be mistaken for a verdict, because nothing analytical is ever violet.
+///
+/// Both families answer to the same rule: **colour only to emphasize.** A scale starts
+/// at the neutral ground and earns its hue toward the end that is worth noticing.
+
+/// How ready you turned up, as one scale: red, through grey, to green.
+///
+/// Loud at both ends and dead in the middle, because **both ends are instructions**.
+/// Red is back off — today should be lighter than you planned. Green is the other
+/// instruction and it is just as real: you turned up well, this is the day to go at
+/// the project. Grey is a normal Tuesday, and the app has nothing to add.
+///
+/// This replaces a five-hue ramp borrowed straight out of `ClimbTint` — red, orange,
+/// yellow, green and a blue on top. Two things were wrong with it. Borrowing the hold
+/// table meant a good night's sleep was drawn in exactly the green a green climb is
+/// tagged in, so the screen had no way left to say which marks were Crux's verdict and
+/// which were facts about the wall. And running five hues meant every day was
+/// coloured, which is the same as no day being coloured.
+///
+/// The grey centre is a **band, not a point**. If only one step were neutral, ordinary
+/// days would flicker between faintly-red and faintly-green and the colour would stop
+/// carrying a decision. Three of the five read grey; the ends have to be earned.
+enum Readiness {
+    /// Back off. The one red in the app, and a pure one: this is the traffic light,
+    /// not a shade of it. Tape's red is a coral several steps off it.
+    static let low = Color(red: 1.000, green: 0.271, blue: 0.227)
+    /// Below par. A step down from `low`, and still unmistakably the same red.
+    ///
+    /// This was mixed toward grey to make it quieter, which put its green and blue
+    /// channels close enough to its red that it came out brown — mud, not a softer
+    /// warning. A red made quiet by desaturation stops being red; the honest way down
+    /// is to keep the hue and give up value.
+    static let dipping = Color(red: 0.769, green: 0.239, blue: 0.204)
+    /// A normal day. Most days.
+    static let normal = Color(white: 0.36)
+    /// Project day. The one green in the app, and the pure signal green — tape's is a
+    /// mint, cooler and well clear of this.
+    static let high = Color(red: 0.196, green: 0.843, blue: 0.294)
+
+    static let uiLow = UIColor(low)
+    static let uiDipping = UIColor(dipping)
+    static let uiNormal = UIColor(normal)
+    static let uiHigh = UIColor(high)
 }
 
 /// The grade ladder as ranks: bronze, silver, gold, platinum, diamond, elite, ruby, and
@@ -246,75 +355,27 @@ extension View {
     }
 }
 
-/// Readiness as a ramp rather than as five colours.
+/// How hard a go felt, as one hue that grows out of the ground.
 ///
-/// The check-in used to take its five steps straight out of `ClimbTint`, on the
-/// argument that a green the app already had was cheaper than a green it had to
-/// explain. The cost of that turned out to be the thing the borrowing was meant to
-/// buy: if a good night's sleep is drawn in exactly the green a green climb is tagged
-/// in, the screen has no way left to say which marks are the app's verdict and which
-/// are facts about the wall. One of them is Crux talking; the other is tape.
+/// The neutral version of this blended into everything, which was the honest cost of
+/// giving effort no colour at all: it is one of the few things you record every single
+/// go, and the go you took at your limit is the one worth finding again.
 ///
-/// So readiness gets its own five, built as a ramp instead of picked as colours: hue
-/// turns steadily from red through amber to green and lightness climbs with it, which
-/// is what makes the order readable without a legend. A scale is a thing you can see
-/// the direction of; five unrelated hues is a legend you have to learn.
+/// Red was the first instinct and it is wrong for a reason worth writing down — red is
+/// the app's warning colour, and **a Limit go is the best thing you did all day**.
+/// Purple instead, and in the analytical register: saturated and plain, because this is
+/// a reading, not a fact about the wall. Tape's purple is a lavender well clear of it.
 ///
-/// It does not dodge the grade ladder's hues, and it went through a version that did.
-/// That version desaturated the whole ramp to a third of everything else's chroma on
-/// the theory that hue was already spoken for — the metals cover warm orange through
-/// blue, purple, red and white, and the hold table covers the rest — and what came
-/// back was a card with no blood in it. The theory was wrong, because hue is not the
-/// only axis this app has. A rank is drawn with a gradient and, at the top, flake: it
-/// is a *material*, not a colour, and a flat green and a metallic green are already
-/// different classes of thing before hue is considered at all. Readiness is flat. That
-/// is the whole separation, and it costs nothing.
-///
-/// What actually fixed the rainbow was trimming how much of the card gets colour at
-/// all, rather than draining the colour itself. The score keeps it, in full — it is
-/// the one thing on the screen you should be able to read without reading it. The four
-/// answer rows underneath gave up theirs entirely: four small tinted words under a big
-/// tinted number is the same verdict said five times, and it was the repetition that
-/// read as confetti, not the saturation. One coloured thing per card.
-///
-/// With the tint gone from the rows, contrast has to do the work it was doing — the
-/// answer is the content and the question is the scaffolding, so they are set a long
-/// way apart on the neutral ladder rather than a half-step.
-///
-/// The volume is set where Notion and Linear set theirs: chroma pinned around 0.13 in
-/// OKLCH across every step, against the 0.17–0.23 iOS system colours arrive at. That is
-/// the difference between a palette that names its colours and one that shouts them —
-/// both of those apps are unmistakably coloured and neither has a single loud swatch in
-/// it, and the mechanism is entirely this one number. The lightness band is kept narrow
-/// for the same reason, wide enough to carry the order and no wider.
-///
-/// `send` is also deliberately held off the top of that band. At L* 0.865 a green this
-/// clean goes neon, which is a different failure from being loud and is not fixed by
-/// dropping chroma.
-enum Readiness {
-    /// The ramp, worst first, matching the order `CheckIn.Band` runs in.
-    static let ramp: [Color] = [
-        Color(red: 0.839, green: 0.439, blue: 0.412),   // rest   · L* 0.66  C* 0.130
-        Color(red: 0.871, green: 0.549, blue: 0.318),   // light  · L* 0.71  C* 0.125
-        Color(red: 0.835, green: 0.706, blue: 0.286),   // easy   · L* 0.78  C* 0.130
-        Color(red: 0.490, green: 0.737, blue: 0.439),   // good   · L* 0.73  C* 0.125
-        Color(red: 0.431, green: 0.839, blue: 0.651),   // send   · L* 0.80  C* 0.120
-    ]
-
-
-    static let uiRamp: [UIColor] = ramp.map(UIColor.init)
-
-    /// Where a 0–1 quality lands on the ramp. Five steps rather than a blend between
-    /// them, for the reason the five answers are five: a value halfway between two
-    /// steps is a colour that reads as its own verdict rather than as a point on the
-    /// way to one.
-    static func step(for quality: Double) -> Int {
-        switch quality {
-        case 0.99...: 4
-        case 0.75..<0.99: 3
-        case 0.50..<0.75: 2
-        case 0.25..<0.50: 1
-        default: 0
-        }
-    }
+/// One hue at four strengths rather than four hues, because effort is one axis. The
+/// white/pink/red/purple it replaces was four unrelated colours standing in for a
+/// scale, and nothing about pink says it is easier than purple. Easy sits at the
+/// neutral end and says nothing; Limit is the loudest row on the page, which is
+/// exactly what it should be.
+enum Exertion {
+    static let easy = Color(red: 0.431, green: 0.427, blue: 0.443)
+    static let medium = Color(red: 0.541, green: 0.420, blue: 0.694)
+    static let hard = Color(red: 0.631, green: 0.400, blue: 0.859)
+    /// The original Limit purple, unchanged. It was the one thing about the old
+    /// four-colour effort scale that was right.
+    static let limit = Color(red: 0.720, green: 0.400, blue: 1.000)
 }

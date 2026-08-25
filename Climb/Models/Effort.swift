@@ -22,26 +22,19 @@ enum Effort: Int, CaseIterable, Identifiable {
         }
     }
 
-    /// The scale runs cool to hot and then off the end of the dial: white is nothing
-    /// spent, and purple is the one that means you have nothing left, so it sits apart
-    /// from the reds rather than one shade further along them.
-    private var rgb: (Double, Double, Double) {
+    /// The four steps of `Exertion` — see that type for why effort is violet and not
+    /// red, and why it is one hue rather than four.
+    var color: Color {
         switch self {
-        case .easy: (1.00, 1.00, 1.00)
-        case .medium: (1.00, 0.45, 0.70)
-        case .hard: (1.00, 0.27, 0.23)
-        case .limit: (0.72, 0.40, 1.00)
+        case .easy: Exertion.easy
+        case .medium: Exertion.medium
+        case .hard: Exertion.hard
+        case .limit: Exertion.limit
         }
     }
 
-    var color: Color {
-        Color(red: rgb.0, green: rgb.1, blue: rgb.2)
-    }
-
     /// The same colour for the inline row, which is drawn in UIKit.
-    var uiColor: UIColor {
-        UIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
-    }
+    var uiColor: UIColor { UIColor(color) }
 
     /// What an attempt nobody has rated is stored as. Rating is optional on purpose:
     /// logging a go has to stay one tap, and an unrated attempt is worth more than a

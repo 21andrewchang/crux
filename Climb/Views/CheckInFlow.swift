@@ -167,7 +167,7 @@ struct CheckInFlow: View {
 
                 Text(verdict.advice)
                     .font(.body)
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Color.dim)
                     .padding(.top, 10)
 
                 answerSummary
@@ -201,9 +201,15 @@ struct CheckInFlow: View {
                         Text(question.title)
                         Spacer(minLength: 12)
                         Text(question.options[answers[field]])
+                            .foregroundStyle(Color.dim)
                     }
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.50))
+                    // Icon and question in `paper`, the answer a step back in `dim` —
+                    // the same reading as the card in the note, which draws these very
+                    // rows. They had drifted apart: this screen ran the question at
+                    // white 0.45 and the answer at 0.8, so the two halves of one row
+                    // were lit backwards from the card's.
+                    .foregroundStyle(Color.paper)
                 }
             }
         }
@@ -216,7 +222,7 @@ struct CheckInFlow: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.surface)
                 Capsule()
-                    .fill(Color.white)
+                    .fill(Color.paper)
                     .frame(width: geometry.size.width * filled)
             }
         }
@@ -263,7 +269,7 @@ struct CheckInFlow: View {
                     .foregroundStyle(.black)
                     .frame(maxWidth: .infinity)
                     .frame(height: 56)
-                    .background(.white, in: .capsule)
+                    .background(Color.paper, in: .capsule)
             }
             .buttonStyle(.plain)
         }
@@ -326,50 +332,41 @@ struct CheckInFlow: View {
 }
 
 extension CheckIn {
-    /// How good an answer was, as one of five, off `Readiness.ramp`.
-    ///
-    /// These used to come straight out of the hold table a climb tag is tinted from,
-    /// on the argument that a green the app already had was cheaper than a green it
-    /// had to explain. What that actually bought was a card where the app's verdict on
-    /// your night's sleep is drawn in the exact green a green climb is tagged in — so
-    /// the screen lost the one distinction worth keeping, between what Crux thinks and
-    /// what colour the tape was. The ramp is that distinction, restored.
-    ///
-    /// Five steps rather than a blend between them. A continuous ramp put every answer
-    /// on its own slightly different colour, and the ones that landed between yellow
-    /// and green came out lime — a colour that reads as its own verdict rather than as
-    /// a point on the way to one.
-    static func tint(forQuality quality: Double) -> Color {
-        Readiness.ramp[Readiness.step(for: quality)]
-    }
 
-    static func uiTint(forQuality quality: Double) -> UIColor {
-        Readiness.uiRamp[Readiness.step(for: quality)]
-    }
+    /// An answer's own colour: none.
+    ///
+    /// One coloured thing per card. Four tinted words under a tinted number is the
+    /// same verdict said five times, and it was the repetition that read as confetti
+    /// rather than the saturation of any one of them. The score keeps its hue — it is
+    /// the thing you should be able to read without reading — and the rows underneath
+    /// give theirs up entirely.
+    ///
+    /// Contrast does the work the tint was doing: the answer is the content and the
+    /// question is the scaffolding, so they sit a long way apart on the neutral ladder
+    /// rather than a half-step.
+    static func tint(forQuality quality: Double) -> Color { .dim }
 
+    static func uiTint(forQuality quality: Double) -> UIColor { UIColor(Color.dim) }
 }
 
 extension CheckIn.Band {
-    /// The same five the answers are drawn in: the number and the rows under it are one
-    /// scale, so a card of green answers adds up to a green number and you can see that
-    /// it does without reading either.
+    /// Where this verdict sits on the readiness scale — see `Readiness`.
     ///
-    /// Meaning, not decoration — it is the one thing on the screen you should be able
-    /// to read without reading it. That is also why the number stays coloured at 96pt
-    /// and the ramp is set at the chroma it is: the verdict has to arrive before the
-    /// words do, without arriving as an alarm.
-    var tint: Color { Readiness.ramp[step] }
-
-    var uiTint: UIColor { Readiness.uiRamp[step] }
-
-    /// Worst first, the order the ramp is written in.
-    private var step: Int {
+    /// Only the two ends carry a hue. "Send day" is a real instruction and so is
+    /// "Rest"; "Good to go" and "Easy session" are the app telling you it has nothing
+    /// to add, and they are drawn as such. The old version gave all five their own
+    /// colour off the hold table, which coloured every day and so distinguished none
+    /// of them — and borrowed the wall's greens and reds to say something about your
+    /// body, which is the one thing tape must never mean.
+    var tint: Color {
         switch self {
-        case .rest: 0
-        case .light: 1
-        case .easy: 2
-        case .good: 3
-        case .send: 4
+        case .send: Readiness.high
+        case .good: Readiness.normal
+        case .easy: Readiness.normal
+        case .light: Readiness.dipping
+        case .rest: Readiness.low
         }
     }
+
+    var uiTint: UIColor { UIColor(tint) }
 }

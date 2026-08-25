@@ -506,7 +506,7 @@ struct QuizView: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.surface)
                 Capsule()
-                    .fill(Color.white)
+                    .fill(Color.paper)
                     .frame(width: geometry.size.width * filled)
             }
         }
