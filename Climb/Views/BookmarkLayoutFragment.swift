@@ -23,7 +23,7 @@ final class BookmarkLayoutFragment: NSTextLayoutFragment {
         // are referential and have no other carrier. The gutter affords one. The
         // glyph and its own column already say "clip"; the yellow only said it louder.
         return UIImage(systemName: "bubble.left.fill", withConfiguration: config)!
-            .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
+            .withTintColor(.uiFocusYellow, renderingMode: .alwaysOriginal)
     }()
 
     /// The first note line under its row.

@@ -82,6 +82,12 @@ final class NoteBlock {
         case attempt
         /// A written line. Holds nothing.
         case prose
+        /// What you are trying on the next go. Holds nothing.
+        ///
+        /// Appended, never inserted: `kindRaw` is a stored string and an older build
+        /// reads a kind it does not know as `.prose`, so a focus written today comes
+        /// back as the line of text it says rather than as nothing at all.
+        case focus
     }
 
     /// Unknown kinds read as prose: a block is always *something* on the page, and a

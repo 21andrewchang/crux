@@ -75,7 +75,7 @@ struct HeadingChevronView: View {
         // appearance, so the glyph came out dark grey on a black page and read as
         // missing. The geometry is still the fragment's; only the colour is ours.
         Image(uiImage: icon.withRenderingMode(.alwaysTemplate))
-            .foregroundStyle(Color(UIColor.tertiaryLabel))
+            .foregroundStyle(Color.dim)
             .rotationEffect(.degrees(isFolded ? -90 : 0))
             .frame(width: side, height: side)
             .alignmentGuide(.firstTextBaseline) { _ in side / 2 + font.capHeight / 2 }
@@ -91,7 +91,7 @@ struct HeadingCountView: View {
     var body: some View {
         Text(count == 1 ? "1 attempt" : "\(count) attempts")
             .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(Color(UIColor.tertiaryLabel))
+            .foregroundStyle(Color.dim)
     }
 }
 
@@ -121,9 +121,14 @@ struct ClimbHeadingView: View {
     /// one.
     private var isEditing: Bool { focus.wrappedValue == block.id }
 
-    private var tint: Color {
-        Color(ClimbTint.color(for: name).withAlphaComponent(NoteDocument.headerTintAlpha))
-    }
+    /// The dot: the climb's own tape, at full strength. The only mark on the page that
+    /// carries a wall colour.
+    private var dotTint: Color { Color(ClimbTint.color(for: name)) }
+
+    /// The words: `paper`, like every other name in the app. A heading used to be *set*
+    /// in the tape colour, which painted a thing the name already says — "Blue V4"
+    /// reads blue without help — and spent a hue doing it.
+    private var ink: Color { Color.paper.opacity(NoteDocument.headerTintAlpha) }
 
     var body: some View {
         // Centred on the line, not on the name's baseline: `HeadingChevron.rect` and
@@ -133,7 +138,7 @@ struct ClimbHeadingView: View {
         // alignment does the whole row.
         HStack(alignment: .center, spacing: 0) {
             Circle()
-                .fill(tint)
+                .fill(dotTint)
                 .frame(width: ClimbHeaderLayoutFragment.dotSide,
                        height: ClimbHeaderLayoutFragment.dotSide)
                 .padding(.leading, ClimbHeaderLayoutFragment.dotLead)
@@ -145,14 +150,14 @@ struct ClimbHeadingView: View {
                 SizedHeadingField(text: $block.text,
                                   placeholder: NoteDocument.climbExample,
                                   font: NoteDocument.headerFont,
-                                  ink: tint,
+                                  ink: ink,
                                   focus: focus,
                                   id: block.id,
                                   onCommit: commit)
             } else {
                 Text(name.isEmpty ? NoteDocument.climbExample : name)
                     .font(Font(NoteDocument.headerFont))
-                    .foregroundStyle(name.isEmpty ? tint.opacity(0.4) : tint)
+                    .foregroundStyle(name.isEmpty ? ink.opacity(0.4) : ink)
                     .lineLimit(1)
             }
 
@@ -242,7 +247,7 @@ struct SectionHeadingView: View {
                               // multiplied and the number written here stops meaning
                               // anything you can read off the line. One reduction, one
                               // number: this is 92% of the title.
-                              ink: Color.white.opacity(0.92),
+                              ink: Color.paper,
                               focus: focus,
                               id: block.id,
                               onCommit: commit)
@@ -327,7 +332,7 @@ struct ClipLineView: View {
                     if clock != nil {
                         Self.bubble
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Color(UIColor.secondaryLabel))
+                            .foregroundStyle(Color.focusYellow)
                     } else {
                         Color.clear
                     }
@@ -340,7 +345,7 @@ struct ClipLineView: View {
 
                 Text(text)
                     .font(Font(NoteDocument.quoteFont))
-                    .foregroundStyle(Color(white: 0.75))
+                    .foregroundStyle(Color.paper)
                     // One line however much was written: a row's clips are a list to
                     // skim, and a wordy one wrapping to four lines buries the rest.
                     .lineLimit(1)
@@ -351,7 +356,7 @@ struct ClipLineView: View {
                 if let clock {
                     Text(clock)
                         .font(Font(NoteDocument.quoteFont))
-                        .foregroundStyle(Color(UIColor.tertiaryLabel))
+                        .foregroundStyle(Color.dim)
                 }
             }
             .padding(.trailing, AttemptRowView.cardPadding)
@@ -469,16 +474,21 @@ struct DraftHeadingView: View {
     /// The colour it is already going to be. Typing "Blue" turns the dot blue before
     /// the climb exists, which is the clearest possible confirmation that the name is
     /// doing something.
-    private var tint: Color {
-        Color(ClimbTint.color(for: name).withAlphaComponent(NoteDocument.headerTintAlpha))
-    }
+    /// The dot: the climb's own tape, at full strength. The only mark on the page that
+    /// carries a wall colour.
+    private var dotTint: Color { Color(ClimbTint.color(for: name)) }
+
+    /// The words: `paper`, like every other name in the app. A heading used to be *set*
+    /// in the tape colour, which painted a thing the name already says — "Blue V4"
+    /// reads blue without help — and spent a hue doing it.
+    private var ink: Color { Color.paper.opacity(NoteDocument.headerTintAlpha) }
 
     var body: some View {
         HStack(alignment: isClimb ? .center : .firstTextBaseline,
                spacing: isClimb ? 0 : SectionChevron.gap) {
             if isClimb {
                 Circle()
-                    .fill(tint)
+                    .fill(dotTint)
                     .frame(width: ClimbHeaderLayoutFragment.dotSide,
                            height: ClimbHeaderLayoutFragment.dotSide)
                     .padding(.leading, ClimbHeaderLayoutFragment.dotLead)
@@ -493,7 +503,7 @@ struct DraftHeadingView: View {
                                                    : NoteDocument.newSectionPlaceholder,
                               font: isClimb ? NoteDocument.headerFont
                                             : NoteDocument.sectionFont,
-                              ink: isClimb ? tint : Color(UIColor.label),
+                              ink: isClimb ? ink : Color.paper,
                               focus: focus,
                               id: id,
                               onCommit: { onCommit(raised) })
@@ -526,7 +536,7 @@ struct SizedHeadingField: View {
     /// What the glyphs are set in. Taken here rather than left to an outer
     /// `.foregroundStyle`, because the `TextField` inside sets its own and wins — a
     /// climb heading handed a tint from the row above it came out plain label white.
-    var ink: Color = Color(UIColor.label)
+    var ink: Color = Color.paper
     var focus: FocusState<UUID?>.Binding
     let id: UUID
     let onCommit: () -> Void
@@ -570,5 +580,78 @@ struct SizedHeadingField: View {
             .onChange(of: focus.wrappedValue) { _, now in
                 if now != id { onCommit() }
             }
+    }
+}
+
+/// What you are trying on the next go.
+///
+/// Built on the attempt row's own card so it sits in the column as a peer of the goes
+/// around it — same width, same radius, same padding — but tinted, because it is the
+/// one thing on the page the app wants you to read before you pull on rather than
+/// after you come down.
+///
+/// The colour is split the way the palette splits everything: the mark carries the
+/// accent and the words stay `paper`. A whole line set in yellow is a line you skim
+/// past as decoration; a yellow target with plain words after it reads as an
+/// instruction. The fill is the same accent at a few percent — enough that the card is
+/// a different kind of thing from the attempt above it, not enough to be a highlight.
+struct FocusBlockView: View {
+    @Bindable var block: NoteBlock
+    var focus: FocusState<UUID?>.Binding
+    var onDelete: () -> Void
+
+    /// The card's ground. Low enough to read as tint rather than as a filled button —
+    /// at anything stronger the words stopped being the loudest thing on their own card.
+    private static let fillAlpha: Double = 0.10
+
+    var body: some View {
+        // Top-aligned, with the mark centred inside a box the height of the text's own
+        // line. Baseline alignment looked right for two pieces of text and is wrong
+        // here: a `TextField` on a vertical axis carries its own line box, so its
+        // baseline sits lower than a bare glyph's and the two came apart — the mark
+        // riding high with air under it, the words pushed down with air over them.
+        //
+        // Sizing the mark's box to `lineHeight` rather than nudging it by a constant
+        // means it stays on the first line when the focus wraps to two.
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "target")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.focusYellow)
+                .frame(height: NoteDocument.quoteFont.lineHeight)
+
+            // Always a field, never a label that swaps to one. A heading can afford to
+            // render as text until it is tapped, because the tap lands on the row and
+            // the field arrives with it — here the caret is set the moment the card is
+            // made, and focus handed to a view that does not exist yet is simply
+            // dropped. So the field is always the thing on screen, and it shows its
+            // placeholder rather than being replaced by one.
+            TextField("What you're working on", text: $block.text, axis: .vertical)
+                .font(Font(NoteDocument.quoteFont))
+                .foregroundStyle(Color.paper)
+                .tint(Color.focusYellow)
+                .textInputAutocapitalization(.sentences)
+                .focused(focus, equals: block.id)
+                .onSubmit(commit)
+
+            Spacer(minLength: 8)
+        }
+        .padding(AttemptRowView.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: AttemptRowView.cardRadius, style: .continuous)
+                .fill(Color.focusYellow.opacity(Self.fillAlpha))
+        )
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
+        }
+    }
+
+    /// An empty focus is not a focus. Backing out of one having typed nothing takes the
+    /// card with it rather than leaving a blank target on the page.
+    private func commit() {
+        let written = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        block.text = written
+        if written.isEmpty { onDelete() }
     }
 }

@@ -333,7 +333,7 @@ enum NoteDocument {
 
     /// What an empty heading says on any other note: the thing it is, not an example
     /// of one. The examples are the walkthrough's — it asks for those exact names.
-    static let newSectionPlaceholder = "New Section"
+    static let newSectionPlaceholder = "New Folder"
     static let newClimbPlaceholder = "New Climb"
 
     /// Whether the walkthrough is running, and headings should therefore show the
@@ -379,8 +379,8 @@ enum NoteDocument {
     /// in the order the walkthrough asks for them, which is also the order they sit
     /// in the bar. `TutorialGuide.Step` indexes straight into this.
     static let hints: [(symbol: String, tail: String)] = [
-        ("textformat.size", "to add a section"),
-        ("plus", "to add a climb"),
+        ("folder.fill", "to add a folder"),
+        ("circle.fill", "to add a climb"),
         ("video.fill", "to start an attempt"),
     ]
 
@@ -394,7 +394,7 @@ enum NoteDocument {
 
     /// What the walkthrough asks once the button has been pressed and the heading is
     /// sitting there empty: the ask is no longer the button. Indexed like `hints`.
-    static let namePrompts = ["Name the section “\(sectionPlaceholder)”",
+    static let namePrompts = ["Name the folder “\(sectionPlaceholder)”",
                               "Name the climb “\(climbPlaceholder)”"]
 
     /// The last step, and the only one whose button has already done something before

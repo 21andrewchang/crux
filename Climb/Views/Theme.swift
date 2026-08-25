@@ -66,6 +66,7 @@ extension Color {
     /// mechanism: the day a second thing borrows it, the first thing stops meaning
     /// anything.
     static let focusYellow = Color(red: 1.000, green: 0.875, blue: 0.169)
+
 }
 
 /// Crux runs two colour families on purpose, and they are meant to read as different
@@ -85,6 +86,14 @@ extension Color {
 ///
 /// Both families answer to the same rule: **colour only to emphasize.** A scale starts
 /// at the neutral ground and earns its hue toward the end that is worth noticing.
+
+extension UIColor {
+    /// The accent for the parts of the note drawn in UIKit — the clip mark on an
+    /// attempt row, and the bookmark in a note line's gutter. One value shared with
+    /// `Color.focusYellow`, so the same mark cannot come out a different yellow
+    /// depending on which renderer drew it.
+    static let uiFocusYellow = UIColor(red: 1.000, green: 0.875, blue: 0.169, alpha: 1)
+}
 
 /// How ready you turned up, as one scale: red, through grey, to green.
 ///

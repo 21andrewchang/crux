@@ -7,7 +7,7 @@ import UIKit
 /// couple down for its wider mark. Deliberately smaller than the system's now,
 /// and deliberately ONE number: the marks read as a set rather than each being
 /// optically balanced against the others.
-let barGlyphPointSize: CGFloat = 22
+let barGlyphPointSize: CGFloat = 17
 
 /// The size the navigation bar's own marks are drawn at. The bar will not take a
 /// `.font` on a `systemImage` item — it re-applies its own metric on top — so the
@@ -125,7 +125,10 @@ final class BottomBarModel {
     /// the keyboard clone was built from. A constant on purpose — deriving it
     /// from placeholder geometry meant chasing animating (and sometimes
     /// pre-layout) bar frames, which flung the capsule around.
-    var capsuleTrailingInset: CGFloat = 28
+    /// Pulled in from the system bar's own 28 to the 16 the page's cards sit at, so
+    /// the bar's outer edge lines up with the outer edge of an attempt card rather than
+    /// standing 12pt inside it.
+    var capsuleTrailingInset: CGFloat = 16
 
     /// Physical-bottom inset up to the timer capsule's bottom edge: parked,
     /// the capsule bottom lands at 28 (the system bar's own metric); editing,
@@ -598,6 +601,7 @@ struct EditingToolbar: View {
     var onAddClimb: () -> Void
     var onAddSection: () -> Void
     var onStartAttempt: () -> Void
+    var onAddFocus: () -> Void = {}
 
     var body: some View {
         GlassEffectContainer(spacing: 12) {
@@ -608,15 +612,15 @@ struct EditingToolbar: View {
                     // `barSlotWidth`), so the pill keeps its footprint and the swap
                     // doesn't shift.
                     Button(action: onAddSection) {
-                        barGlyph("textformat.size")
-                            .frame(width: barSlotWidth("textformat.size"), height: 48)
+                        barGlyph("folder.fill")
+                            .frame(width: barSlotWidth("folder.fill"), height: 48)
                             .contentShape(.rect)
                     }
                     .opacity(guide.isSectionUnlocked ? 1 : TutorialGuide.lockedOpacity)
                     .allowsHitTesting(guide.isSectionUnlocked)
                     Button(action: onAddClimb) {
-                        barGlyph("plus")
-                            .frame(width: barSlotWidth("plus"), height: 48)
+                        barGlyph("circle.fill")
+                            .frame(width: barSlotWidth("circle.fill"), height: 48)
                             .contentShape(.rect)
                     }
                     .opacity(guide.isClimbUnlocked ? 1 : TutorialGuide.lockedOpacity)
@@ -624,6 +628,17 @@ struct EditingToolbar: View {
                     Button(action: onStartAttempt) {
                         barGlyph("video.fill")
                             .frame(width: barSlotWidth("video.fill"), height: 48)
+                            .contentShape(.rect)
+                    }
+                    .opacity(guide.isAttemptUnlocked ? 1 : TutorialGuide.lockedOpacity)
+                    .allowsHitTesting(guide.isAttemptUnlocked)
+                    // Last, past the camera — the same order the system bar puts them
+                    // in. The two bars swap places over a keyboard, so an item missing
+                    // from one or sitting in a different slot is a button that moves
+                    // under your thumb as the keyboard comes up.
+                    Button(action: onAddFocus) {
+                        barGlyph("target")
+                            .frame(width: barSlotWidth("target"), height: 48)
                             .contentShape(.rect)
                     }
                     .opacity(guide.isAttemptUnlocked ? 1 : TutorialGuide.lockedOpacity)
@@ -638,7 +653,7 @@ struct EditingToolbar: View {
                 stopwatchCapsule
             }
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
     }
@@ -714,8 +729,8 @@ struct TimerBubble: View {
                 .onTapGesture { stopwatch.closeMenu() }
                 .allowsHitTesting(stopwatch.isChoosing)
             panel
-                // Both bars park the capsule 28pt from the trailing edge.
-                .padding(.trailing, 28)
+                // Both bars park the capsule at the page's own 16pt margin.
+                .padding(.trailing, 16)
                 // Above the capsule, not behind it: its bottom inset, plus the
                 // 48pt capsule itself and 8pt of daylight between the two glasses
                 // — enough to read as two pieces, close enough to read as one

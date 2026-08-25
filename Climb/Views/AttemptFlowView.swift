@@ -19,6 +19,9 @@ struct CapturedAttempt {
 struct AttemptFlowView: View {
     let attemptID: UUID
     let ordinal: Int
+    /// What this go is for — the focus written under the climb it belongs to. Empty
+    /// when nothing has been set.
+    var focus: String = ""
     /// The climb the attempt will belong to; nil when it lands outside any climb.
     var climbName: String? = nil
     /// The app's one rest clock, started here the moment the recording stops and
@@ -70,6 +73,7 @@ struct AttemptFlowView: View {
                         attempt: attempt,
                         ordinal: ordinal,
                         climbName: climbName,
+                        focus: focus,
                         autoplays: true,
                         stopwatch: stopwatch,
                         actions: AttemptActions(
@@ -130,6 +134,13 @@ struct AttemptFlowView: View {
 
             VStack(spacing: 0) {
                 captureTopBar
+                // Under the heading and gone the moment the shutter goes: it is an
+                // instruction for the go, not a caption on it.
+                if !focus.isEmpty, capture.status != .recording {
+                    FocusBanner(text: focus)
+                        .padding(.top, 12)
+                        .transition(.opacity)
+                }
                 Spacer()
                 // The shutter has a row to itself, over the row of everything else the
                 // page can do — nothing sits beside the thing the page is for.

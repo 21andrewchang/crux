@@ -63,6 +63,8 @@ struct SessionDetailView: View {
     /// Adding a climb: a draft row on the page with a field in it. Nothing is written
     /// while this is up — an unnamed draft never becomes a block.
     @State private var isAddingClimb = false
+    /// A focus just written, handed to the page so its card opens with the caret in it.
+    @State private var focusToEdit: UUID?
     /// A climb named in that sheet and headed for the camera. The block is made when
     /// the recording lands, so backing out of the camera leaves nothing behind.
     @State private var pendingNewClimbName: String?
@@ -255,13 +257,7 @@ struct SessionDetailView: View {
             // travels to where that page has it rather than cutting to it. A page turn
             // is a move between two places, not a place appearing.
             withAnimation(.snappy(duration: 0.3)) {
-                // The structured page has no editor to ask. Reading its controller gave
-                // an untouched one's zero, so arriving at it put the head back at the
-                // top of a page that was scrolled halfway down — and the first flick
-                // reported the truth and threw it away again.
-                headerScroll.travel = arrived == .main
-                    ? mainScroll
-                    : max(0, controllers[arrived.rawValue].scrolledDistance)
+                headerScroll.travel = scrollPosition(of: arrived)
             }
         }
 
@@ -365,24 +361,7 @@ struct SessionDetailView: View {
                     editorController.refreshCheckIn()
                 })
         }
-        .sheet(item: $pendingAttemptID, onDismiss: closeAttemptSheet) { id in
-            AttemptFlowView(
-                attemptID: id,
-                // Recording from a climb's page: the number is that climb's next, not
-                // the page's.
-                ordinal: recordingOrdinal ?? editorController.nextAttemptOrdinal(),
-                // The heading this attempt will land under, so the recording page is
-                // headed like the replay page.
-                climbName: pendingClimbName ?? editorController.currentClimbName(),
-                // The rest clock is started by the flow itself, the moment the
-                // recording stops — the page that follows shows it running.
-                stopwatch: stopwatch,
-                attempt: { attempt(for: id) },
-                onCapture: { saveAttempt(id: id, captured: $0) },
-                onDiscard: { discardAttempt(id: id) },
-                onClose: { pendingAttemptID = nil }
-            )
-        }
+        .sheet(item: $pendingAttemptID, onDismiss: closeAttemptSheet, content: attemptFlow)
         // A native sheet, so dragging the page around comes from the system. On dismiss
         // rather than on Done: the note has to come back showing what the page ended up
         // saying.
@@ -511,6 +490,8 @@ struct SessionDetailView: View {
                 addingClimb: $isAddingClimb,
                 onCreateClimb: { name in makeClimbBlock(named: name) },
                 onDeleteClimb: { askToDeleteClimb($0) },
+                onDeleteBlock: { deleteBlock($0) },
+                focusToEdit: $focusToEdit,
                 addingSection: $isAddingSection,
                 onCreateSection: { name in addSectionBlock(named: name) },
                 keyboardHeight: keyboardHeight,
@@ -529,6 +510,7 @@ struct SessionDetailView: View {
             onStartAttempt: startAttempt,
             onAddClimb: { editorController.insertClimbHeader() },
             onAddSection: { editorController.insertSectionHeader() },
+            onAddFocus: addFocusBlock,
             stopwatch: stopwatch,
             guide: guide,
             barPark: barPark,
@@ -627,8 +609,10 @@ struct SessionDetailView: View {
             Button {
                 if tab == .main { isAddingSection = true } else { editorController.insertSectionHeader() }
             } label: {
-                Label { Text("Add Section") } icon: {
-                    systemBarGlyph("textformat.size", opacity: lockedFade(guide.isSectionUnlocked))
+                Label { Text("New Folder") } icon: {
+                    // A folder, not "AA": a section is a group of climbs, and the old
+                    // mark named the typographic operation that happened to make one.
+                    systemBarGlyph("folder.fill", opacity: lockedFade(guide.isSectionUnlocked))
                 }
             }
             .labelStyle(.iconOnly)
@@ -642,8 +626,12 @@ struct SessionDetailView: View {
             Button {
                 if tab == .main { isAddingClimb = true } else { editorController.insertClimbHeader() }
             } label: {
-                Label { Text("Add Climb") } icon: {
-                    systemBarGlyph("plus", opacity: lockedFade(guide.isClimbUnlocked))
+                Label { Text("New Climb") } icon: {
+                    // A circle, not a plus: it is the mark a climb wears on the page,
+                    // so the button shows the thing it makes. The rest of this bar
+                    // names nouns too — a section is `textformat.size`, a go is a
+                    // camera — and `plus` was the one verb in the row.
+                    systemBarGlyph("circle.fill", opacity: lockedFade(guide.isClimbUnlocked))
                 }
             }
             .labelStyle(.iconOnly)
@@ -652,6 +640,17 @@ struct SessionDetailView: View {
             Button(action: startAttempt) {
                 Label { Text("Record Attempt") } icon: {
                     systemBarGlyph("video.fill", opacity: lockedFade(guide.isAttemptUnlocked))
+                }
+            }
+            .labelStyle(.iconOnly)
+            .dampedToolbarMorph()
+            .allowsHitTesting(guide.isAttemptUnlocked)
+            // Last in the group, past the camera: a focus is what you set once the go
+            // is behind you and you are sitting the rest out, so it sits at the end of
+            // the row rather than in the middle of the things you reach for first.
+            Button(action: addFocusBlock) {
+                Label { Text("New Focus") } icon: {
+                    systemBarGlyph("target", opacity: lockedFade(guide.isAttemptUnlocked))
                 }
             }
             .labelStyle(.iconOnly)
@@ -844,6 +843,98 @@ struct SessionDetailView: View {
     }
 
     // MARK: Attempt lifecycle
+
+    /// Writes a focus onto the page — what you are trying on the next go.
+    ///
+    /// It lands where you are rather than at the end: under the climb you are on if
+    /// there is one, so a focus reads as belonging to that problem, and at the top
+    /// level otherwise.
+    private func addFocusBlock() {
+        let parent = lastClimbBlock
+        let block = NoteBlock(kind: .focus, tab: .main,
+                              order: parent?.children.count ?? rootBlocks.filter { $0.tab == .main }.count)
+        block.parent = parent
+        if parent == nil { block.session = session }
+        modelContext.insert(block)
+        saveChanges()
+        focusToEdit = block.id
+    }
+
+    /// Takes a block off the page. Only a focus for now, which asks for this itself
+    /// when it is committed empty.
+    private func deleteBlock(_ block: NoteBlock) {
+        modelContext.delete(block)
+        saveChanges()
+    }
+
+    /// What the go about to be recorded is for.
+    ///
+    /// The focus written under the climb it will belong to, newest first — a climb you
+    /// come back to later in the session keeps whatever you last decided about it. With
+    /// nothing there, the last focus written anywhere in the session, which is what a
+    /// go on a fresh climb inherits.
+    private var focusForNextAttempt: String {
+        let climb = pendingClimbBlock ?? lastClimbBlock
+        if let own = climb?.orderedChildren.last(where: { $0.kind == .focus })?.text,
+           !own.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return own
+        }
+        var latest: NoteBlock?
+        func walk(_ blocks: [NoteBlock]) {
+            for block in blocks {
+                if block.kind == .focus,
+                   !block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if latest == nil || block.order >= latest!.order { latest = block }
+                }
+                walk(block.orderedChildren)
+            }
+        }
+        walk(rootBlocks.filter { $0.tab == .main })
+        return latest?.text ?? ""
+    }
+
+    /// How far a page is scrolled, for the head of the note to travel to when that page
+    /// is turned to.
+    ///
+    /// The structured page has no editor to ask. Reading its controller gave an
+    /// untouched one's zero, so arriving at it put the head back at the top of a page
+    /// that was scrolled halfway down — and the first flick reported the truth and threw
+    /// it away again.
+    ///
+    /// Its own method rather than a ternary inline: `body` was already close enough to
+    /// the type-checker's budget that one more argument on the attempt sheet tipped it
+    /// into "unable to type-check in reasonable time".
+    private func scrollPosition(of page: NoteTab) -> CGFloat {
+        page == .main ? mainScroll : max(0, controllers[page.rawValue].scrolledDistance)
+    }
+
+    /// The camera and the page that follows it, as a method rather than inline in the
+    /// sheet.
+    ///
+    /// `body` had grown large enough that adding one argument here put the whole
+    /// expression past the type-checker's budget — "unable to type-check in reasonable
+    /// time", reported against an unrelated line further up, which is how that failure
+    /// always presents. Lifted out, it is checked on its own.
+    @ViewBuilder
+    private func attemptFlow(for id: UUID) -> some View {
+            AttemptFlowView(
+                attemptID: id,
+                // Recording from a climb's page: the number is that climb's next, not
+                // the page's.
+                ordinal: recordingOrdinal ?? editorController.nextAttemptOrdinal(),
+                // The heading this attempt will land under, so the recording page is
+                // headed like the replay page.
+                focus: focusForNextAttempt,
+                climbName: pendingClimbName ?? editorController.currentClimbName(),
+                // The rest clock is started by the flow itself, the moment the
+                // recording stops — the page that follows shows it running.
+                stopwatch: stopwatch,
+                attempt: { attempt(for: id) },
+                onCapture: { saveAttempt(id: id, captured: $0) },
+                onDiscard: { discardAttempt(id: id) },
+                onClose: { pendingAttemptID = nil }
+            )
+            }
 
     private func startAttempt() {
         // On the structured page a go always belongs to a climb, so one is chosen (or

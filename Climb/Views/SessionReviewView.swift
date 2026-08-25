@@ -31,6 +31,10 @@ import SwiftData
 ///   heading of its own: the four words down the left say what they are.
 struct SessionReviewView: View {
     @Bindable var session: ClimbSession
+    /// Every session, only so this one can be read against the rest. A count on its own
+    /// says nothing you did not already know — you were there. What it is worth
+    /// knowing is whether today was more or less than you usually do.
+    @Query private var allSessions: [ClimbSession]
     /// What the header takes off the top of the screen, handed down so the page starts
     /// under it rather than behind it.
     var topInset: CGFloat
@@ -81,6 +85,54 @@ struct SessionReviewView: View {
 
     /// Past this, a gap is a break rather than a rest.
     private static let restCeiling: TimeInterval = 15 * 60
+
+    // MARK: - Baseline
+
+    /// The sessions this one is read against: your own, finished, and with something in
+    /// them. An empty session in the average would drag every baseline toward zero and
+    /// make an ordinary day look like a personal best.
+    private var pastSessions: [ClimbSession] {
+        allSessions.filter { other in
+            other.id != session.id && other.id != Tutorial.id && other.id != Goals.id
+                && other.attempts.contains { $0.deletedAt == nil }
+        }
+    }
+
+    private static func liveAttempts(of session: ClimbSession) -> [Attempt] {
+        session.attempts.filter { $0.deletedAt == nil }
+    }
+
+    /// One session's average rest, by the same rule this page uses for today's.
+    private static func averageRest(of session: ClimbSession) -> TimeInterval? {
+        let ordered = liveAttempts(of: session).sorted { $0.createdAt < $1.createdAt }
+        guard ordered.count > 1 else { return nil }
+        var gaps: [TimeInterval] = []
+        for (current, next) in zip(ordered, ordered.dropFirst()) {
+            let gap = next.createdAt.timeIntervalSince(current.createdAt) - current.videoDuration
+            if gap > 0, gap <= restCeiling { gaps.append(gap) }
+        }
+        guard !gaps.isEmpty else { return nil }
+        return gaps.reduce(0, +) / Double(gaps.count)
+    }
+
+    /// What you usually do, for one measure. Nil until there is anything to average —
+    /// a first session is not below par, it is the first session.
+    private func baseline(_ measure: (ClimbSession) -> Double?) -> Double? {
+        let values = pastSessions.compactMap(measure)
+        guard !values.isEmpty else { return nil }
+        return values.reduce(0, +) / Double(values.count)
+    }
+
+    private var climbBaseline: Double? { baseline { Double($0.climbNames.count) } }
+    private var attemptBaseline: Double? { baseline { Double(Self.liveAttempts(of: $0).count) } }
+    private var noteBaseline: Double? {
+        baseline { session in
+            Double(Self.liveAttempts(of: session).filter {
+                !$0.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }.count)
+        }
+    }
+    private var restBaseline: Double? { baseline { Self.averageRest(of: $0) } }
 
     private func count(of effort: Effort) -> Int {
         attempts.filter { $0.effort == effort }.count
@@ -252,23 +304,32 @@ struct SessionReviewView: View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10),
                             GridItem(.flexible(), spacing: 10)],
                   spacing: 10) {
-            tile("Climbs", "\(climbCount)")
-            tile("Attempts", "\(attemptCount)")
-            tile("Avg rest", averageRest?.clockString ?? "—")
-            tile("Notes", "\(noteCount)")
+            tile("Climbs", "\(climbCount)", Double(climbCount), climbBaseline)
+            tile("Attempts", "\(attemptCount)", Double(attemptCount), attemptBaseline)
+            tile("Avg rest", averageRest?.clockString ?? "—", averageRest, restBaseline)
+            tile("Notes", "\(noteCount)", Double(noteCount), noteBaseline)
         }
     }
 
-    private func tile(_ name: String, _ value: String) -> some View {
+    private func tile(_ name: String, _ value: String,
+                      _ measured: Double?, _ usual: Double?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value)
                 .font(.system(size: 30, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(Color.paper)
                 .contentTransition(.numericText())
-            Text(name)
-                .font(.footnote)
-                .foregroundStyle(Color.paper.opacity(0.45))
+            // The trend sits on the label's line, at the far corner: the number is what
+            // the tile is, and a mark set beside it competed with the digits for the
+            // first read. Down here it is the footnote it actually is, and the four of
+            // them line up in a column you can run an eye down.
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(name)
+                    .font(.footnote)
+                    .foregroundStyle(Color.paper.opacity(0.45))
+                Spacer(minLength: 0)
+                TrendMark(measured: measured, usual: usual)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -351,6 +412,47 @@ struct SessionReviewView: View {
                     .background(Color.paper, in: .capsule)
             }
             .buttonStyle(.plain)
+        }
+    }
+}
+
+/// How today sits against your usual, as one mark.
+///
+/// The counts on their own were the whole complaint about this page: you know how many
+/// climbs you did, you were there. What you cannot know standing at the wall is whether
+/// that was a lot for you — so the number gets a direction and a size, read off the
+/// average of every session before it.
+///
+/// Nothing is drawn inside the dead band. A session is never exactly average, and an
+/// arrow on every tile every time is four arrows that mean "you had a session" — the
+/// same failure as colouring all five readiness bands. Ten percent is the width of an
+/// ordinary day.
+private struct TrendMark: View {
+    let measured: Double?
+    let usual: Double?
+
+    /// How far off the usual a number has to be before it is worth saying so.
+    private static let deadBand = 0.10
+
+    private var change: Double? {
+        guard let measured, let usual, usual > 0 else { return nil }
+        let delta = (measured - usual) / usual
+        return abs(delta) < Self.deadBand ? nil : delta
+    }
+
+    var body: some View {
+        if let change {
+            let up = change > 0
+            HStack(spacing: 2) {
+                Image(systemName: up ? "arrow.up" : "arrow.down")
+                    .font(.system(size: 11, weight: .bold))
+                Text("\(Int((abs(change) * 100).rounded()))%")
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+            }
+            // The analytical greens and reds, because this is the app's reading of your
+            // session rather than anything off the wall.
+            .foregroundStyle(up ? Readiness.high : Readiness.low)
         }
     }
 }

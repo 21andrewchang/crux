@@ -290,20 +290,18 @@ final class AttemptRowView: UIView {
         ])
     }
 
-    /// The same mark the clips themselves carry in their gutter, held back a little:
-    /// down here it is a label on a count, not a link to follow, and at full strength
-    /// it pulled the eye off the name above it.
-    private static let clipGlyphAlpha: CGFloat = 0.75
-
+    /// The same mark the clips themselves carry in their gutter, and now the same
+    /// colour: the accent, at full strength.
+    ///
+    /// It was `.secondaryLabel` knocked back to 0.75, on the argument that down here it
+    /// labels a count rather than links to one, and at full strength it pulled the eye
+    /// off the name above it. Pulling the eye is the job now — this mark means *you
+    /// wrote something on this go*, which is the one thing on the row worth coming back
+    /// for, and a grey one said the opposite.
     private static let clipGlyph: UIImage = {
         let configuration = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-        let mark = UIImage(systemName: "bubble.left.fill", withConfiguration: configuration)!
-            .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
-        // Drawn down rather than tinted down: an alpha carried on the tint colour is
-        // not honoured the same way everywhere a symbol is composed.
-        return UIGraphicsImageRenderer(size: mark.size).image { _ in
-            mark.draw(at: .zero, blendMode: .normal, alpha: clipGlyphAlpha)
-        }
+        return UIImage(systemName: "bubble.left.fill", withConfiguration: configuration)!
+            .withTintColor(.uiFocusYellow, renderingMode: .alwaysOriginal)
     }()
 
     /// The mark the length wears, in the text's own grey: it says the number after it

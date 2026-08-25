@@ -127,6 +127,7 @@ struct NoteEditor: UIViewRepresentable {
     var onStartAttempt: () -> Void
     var onAddClimb: () -> Void
     var onAddSection: () -> Void
+    var onAddFocus: () -> Void = {}
     /// Shared with the system bottom bar's stopwatch item, so the clock agrees
     /// wherever the bar happens to be.
     var stopwatch: StopwatchModel
@@ -2602,7 +2603,8 @@ struct NoteEditor: UIViewRepresentable {
                 guide: parent.guide,
                 onAddClimb: { [weak self] in self?.parent.onAddClimb() },
                 onAddSection: { [weak self] in self?.parent.onAddSection() },
-                onStartAttempt: { [weak self] in self?.parent.onStartAttempt() }
+                onStartAttempt: { [weak self] in self?.parent.onStartAttempt() },
+                onAddFocus: { [weak self] in self?.parent.onAddFocus() }
             )
             let host = UIHostingController(rootView: toolbar)
             host.view.backgroundColor = .clear

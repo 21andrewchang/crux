@@ -31,6 +31,13 @@ struct SessionBlockView: View {
     var onCreateClimb: (String) -> Void
     /// Takes a climb off the page. Asked for from the heading's own menu.
     var onDeleteClimb: (NoteBlock) -> Void
+    /// Takes any other block off the page — today only a focus, which deletes itself
+    /// when it is left empty.
+    var onDeleteBlock: (NoteBlock) -> Void = { _ in }
+    /// A focus just added, handed in so the card opens with the caret already in it.
+    /// Cleared as soon as it has been used: a focus you come back to later is opened by
+    /// tapping it, not by this.
+    @Binding var focusToEdit: UUID?
     /// A section being added: a row on the page with a field in it, and no block
     /// behind it until it is named.
     @Binding var addingSection: Bool
@@ -231,8 +238,10 @@ struct SessionBlockView: View {
             draftName = ""
             namingHeading = adding ? Self.draftClimbID : nil
         }
+        .onChange(of: focusToEdit) { _, _ in openNewFocus() }
         .onAppear {
             foldHaptic.prepare()
+            openNewFocus()
         }
     }
 
@@ -264,6 +273,16 @@ struct SessionBlockView: View {
                              guard !named.isEmpty else { return }
                              onCreateSection(named)
                          })
+    }
+
+    /// Puts the caret in a focus the moment one is added.
+    private func openNewFocus() {
+        guard let id = focusToEdit else { return }
+        focusToEdit = nil
+        // Next turn of the run loop: the block was inserted a moment ago and its card
+        // is not on screen yet, and focus handed to a view that does not exist is
+        // dropped without complaint.
+        DispatchQueue.main.async { namingHeading = id }
     }
 
     @ViewBuilder
@@ -298,10 +317,14 @@ struct SessionBlockView: View {
                     topGap: 0
                 )
             }
+        case .focus:
+            FocusBlockView(block: block,
+                           focus: $namingHeading,
+                           onDelete: { onDeleteBlock(block) })
         case .prose:
             Text(block.text)
                 .font(Font(NoteDocument.quoteFont))
-                .foregroundStyle(Color(white: 0.75))
+                .foregroundStyle(Color.paper)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, AttemptRowView.cardPadding)
                 .padding(.bottom, 8)

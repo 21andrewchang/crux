@@ -23,6 +23,9 @@ struct AttemptDetailView: View {
     /// The heading the attempt sits under. Falls back to the stored link, which only
     /// notes saved before climbs became plain text carry.
     var climbName: String? = nil
+    /// What the go was for, shown under the top bar so the take and the intention are
+    /// read together.
+    var focus: String = ""
     /// Set when a timestamp in the note was tapped: the player opens parked there.
     var startAt: TimeInterval? = nil
     var autoplays = false
@@ -52,12 +55,20 @@ struct AttemptDetailView: View {
             controls
         }
         .overlay(alignment: .top) {
-            AttemptTopBar(
-                title: heading ?? "Attempt \(ordinal)",
-                subtitle: heading != nil ? "Attempt \(ordinal)" : nil,
-                onClose: leave
-            ) {
-                if actions != nil { moreMenu }
+            VStack(spacing: 12) {
+                AttemptTopBar(
+                    title: heading ?? "Attempt \(ordinal)",
+                    subtitle: heading != nil ? "Attempt \(ordinal)" : nil,
+                    onClose: leave
+                ) {
+                    if actions != nil { moreMenu }
+                }
+                // What you meant to do, over the take of you doing it. The pair is the
+                // whole point: a clip on its own shows what happened, and only the
+                // intention beside it says whether that was the thing you were after.
+                if !focus.isEmpty {
+                    FocusBanner(text: focus)
+                }
             }
         }
         // Always mounted, so the ground and the card can arrive on their own beats.
