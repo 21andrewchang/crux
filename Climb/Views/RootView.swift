@@ -44,6 +44,21 @@ struct RootView: View {
             PostHogSDK.shared.reset()
             onboarding.reset()
         }
+        // And launched with `-replayOnboarding`, the first run starts over with every
+        // answer still in place: the same walk, drawn from the real numbers, on a phone
+        // that has already done it. Nothing is cleared and nothing is counted twice —
+        // this is for watching the flow, not for testing it.
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("-replayOnboarding") else { return }
+            onboarding.replay()
+        }
+        // And with `-showProfile`, straight to the last screen of it. The flow in front
+        // of the profile is a couple of minutes to walk and the pledge at the end is the
+        // part worth watching fifty times; this opens on the part worth watching.
+        .task {
+            guard ProcessInfo.processInfo.arguments.contains("-showProfile") else { return }
+            onboarding.showProfile()
+        }
     }
 
     /// The first-run flow proper, once the slideshow is behind them.

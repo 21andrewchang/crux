@@ -171,8 +171,24 @@ struct MeasurePicker: View {
     let measure: BodyMeasure
     /// Metric, whatever the ruler is showing.
     @Binding var value: Double
+    /// The lowest the ruler will go, over and above its own bottom end, in the units
+    /// the ruler is drawn in. Only the goal grade has one — where those units and
+    /// metric are the same thing, the V scale having nothing to convert. A target
+    /// under the grade you just said you were on is not a target, so the ladder simply
+    /// ends at the rung you are already on rather than letting somebody scrub below it
+    /// and call the result a goal.
+    var floor: Double?
 
-    private var scale: BodyMeasure.Scale { measure.scale }
+    /// The measure's own scale, with the floor raised into it. Raised rather than
+    /// checked after the fact, because everything downstream — where the ladder stops
+    /// drawing rungs, where a throw is brought up short — is already read off this one
+    /// range, and giving it the right ends is what makes all of them agree.
+    private var scale: BodyMeasure.Scale {
+        var scale = measure.scale
+        guard let floor, floor > scale.range.lowerBound else { return scale }
+        scale.range = min(floor, scale.range.upperBound)...scale.range.upperBound
+        return scale
+    }
 
     /// The ruler's own value, in display units, kept clamped to the range it is drawn
     /// over — switching units mid-question can otherwise land outside it.

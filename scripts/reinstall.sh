@@ -8,7 +8,14 @@
 # CRUX_RESET=1 launches the app at the top of the first run instead of wherever it
 # was left, so onboarding can be walked again without reinstalling or deleting
 # anything. It moves where you are in the flow and nothing else — no note, no
-# attempt and no video is touched by it.
+# attempt and no video is touched by it. It does clear the quiz answers.
+#
+# CRUX_REPLAY=1 does the same walk but keeps every answer, so the quiz comes up already
+# filled in and the profile at the end is your real one. This is the one to use for
+# watching the flow on a phone you actually use.
+#
+# CRUX_PROFILE=1 skips the walk entirely and opens on the profile — the chart, the grade
+# and the pledge. For working on that screen rather than on the flow into it.
 set -euo pipefail
 
 DEVICE_ID="B912DCD3-C247-58B4-98AA-A014D4C521B4"
@@ -23,6 +30,13 @@ SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 # process that had read its arguments minutes ago.
 LAUNCH_ARGS=()
 [[ -n "${CRUX_RESET:-}" ]] && LAUNCH_ARGS=(--terminate-existing -- -resetOnboarding)
+# CRUX_REPLAY=1 walks the first run again with every quiz answer kept — the flow as it
+# actually is on a phone that has already been through it, drawn from the real numbers.
+# Nothing is cleared by it. CRUX_RESET wins if both are set, being the bigger hammer.
+[[ -z "${CRUX_RESET:-}" && -n "${CRUX_REPLAY:-}" ]] && LAUNCH_ARGS=(--terminate-existing -- -replayOnboarding)
+# CRUX_PROFILE=1 opens straight on the last screen of the first run — the chart, the
+# grade and the pledge — with everything in front of it skipped and every answer kept.
+[[ -z "${CRUX_RESET:-}${CRUX_REPLAY:-}" && -n "${CRUX_PROFILE:-}" ]] && LAUNCH_ARGS=(--terminate-existing -- -showProfile)
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
 cd "$PROJECT_DIR"

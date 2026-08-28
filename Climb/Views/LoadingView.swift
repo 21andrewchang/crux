@@ -15,10 +15,30 @@ struct LoadingView: View {
                                 "Focus areas",
                                 "Your goal page"]
 
-    /// Long enough that the ring reads as a fill rather than a jump, short enough that
-    /// it never becomes waiting. Nothing is actually being computed behind it — the
-    /// screen is the beat, so this is the whole of the wait.
-    private static let duration: TimeInterval = 2
+    /// How long the ring spends actually moving. The pauses between the steps are on
+    /// top of it, and the two together come to about the two seconds this screen has
+    /// always taken. Long enough that the ring reads as a fill rather than a jump,
+    /// short enough that it never becomes waiting.
+    private static let duration: TimeInterval = 1.72
+
+    /// What share of the ring each step is worth. Uneven, and in no order — four equal
+    /// quarters is the one thing real work never divides into, and a bar that gives the
+    /// same time to every line is a bar counting rather than reporting. The third is
+    /// the quick one and the second is the slow one for no reason at all, which is
+    /// exactly why it reads as true.
+    private static let weights: [Double] = [0.22, 0.34, 0.16, 0.28]
+
+    /// How much of a step the crawl covers before the step is actually finished. The
+    /// ring hurries into each one and then hesitates just short of the end of it —
+    /// which is what waiting on something looks like — and the last sixth lands all at
+    /// once when the line ticks. A ring that arrived smoothly at every boundary would
+    /// be a ring that knew in advance how long the work was going to take.
+    private static let crawl = 0.84
+
+    /// The beat of nothing between one step finishing and the next setting off. Short,
+    /// but it is the whole difference between four things happening one after another
+    /// and one thing being drawn in four colours.
+    private static let beat: TimeInterval = 0.07
 
     var onFinish: () -> Void
 
@@ -27,7 +47,10 @@ struct LoadingView: View {
     /// move the arc and leave the digits behind.
     @State private var progress: Double = 0
 
-    private var done: Int { Int(progress * Double(Self.steps.count)) }
+    /// How many lines have ticked. Counted rather than read off `progress`, now that
+    /// the steps are different sizes: a quarter of the ring is no longer a step, so
+    /// dividing the fill by four would tick the wrong lines at the wrong moments.
+    @State private var done = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -98,37 +121,59 @@ struct LoadingView: View {
         .animation(.easeInOut(duration: 0.25), value: done)
     }
 
-    /// The fill, stepped by hand at screen rate. Eased at both ends so it leaves and
-    /// arrives slowly, which is what makes the couple of seconds read as work rather
-    /// than as a timer, with a tap under the finger every time a line is ticked.
+    /// The fill, stepped by hand at screen rate — one step at a time rather than one
+    /// sweep across all four.
+    ///
+    /// Each step hurries in and then stalls short of its own end; when its time is up
+    /// the rest of it lands at once, the line ticks, the phone taps, and there is a
+    /// beat of nothing before the next one sets off. Four of those in a row is what
+    /// something being worked through looks like. The smooth curve this replaces was
+    /// honest about there being nothing behind it in the worst way: a ring that eases
+    /// evenly from nothing to everything is a ring that knew the answer when it started,
+    /// which is the one thing a progress bar can never be.
     @Sendable
     private func run() async {
         let tap = UIImpactFeedbackGenerator(style: .medium)
         tap.prepare()
 
-        let start = ContinuousClock.now
-        var ticked = 0
-        while true {
-            let since = start.duration(to: .now)
-            let elapsed = Double(since.components.seconds)
-                + Double(since.components.attoseconds) / 1e18
-            let t = min(elapsed / Self.duration, 1)
-            progress = t * t * (3 - 2 * t)
-
-            if done > ticked {
-                ticked = done
-                tap.impactOccurred()
-                tap.prepare()
+        // Where the ring has got to for good — the foot of the step being worked on.
+        var landed = 0.0
+        for (index, share) in Self.weights.enumerated() {
+            let start = ContinuousClock.now
+            let span = Self.duration * share
+            while true {
+                let t = min(Self.elapsed(since: start) / span, 1)
+                // Off fast and then asymptotic: most of the step is covered in the
+                // first third of its time and the rest is spent not quite arriving.
+                progress = landed + share * Self.crawl * (1 - pow(1 - t, 3))
+                if t >= 1 { break }
+                try? await Task.sleep(for: .milliseconds(16))
+                // Cancelled means the screen went away underneath us — nothing to
+                // finish.
+                if Task.isCancelled { return }
             }
-            if t >= 1 { break }
 
-            try? await Task.sleep(for: .milliseconds(33))
-            // Cancelled means the screen went away underneath us — nothing to finish.
+            // The step lands: what the crawl held back arrives in one go, and the line
+            // under the ring ticks with it.
+            landed += share
+            progress = landed
+            done = index + 1
+            tap.impactOccurred()
+            tap.prepare()
+
+            try? await Task.sleep(for: .seconds(Self.beat))
             if Task.isCancelled { return }
         }
 
         try? await Task.sleep(for: .seconds(0.3))
         if Task.isCancelled { return }
         onFinish()
+    }
+
+    /// Seconds since a mark on the monotonic clock.
+    private static func elapsed(since start: ContinuousClock.Instant) -> Double {
+        let since = start.duration(to: .now)
+        return Double(since.components.seconds)
+            + Double(since.components.attoseconds) / 1e18
     }
 }

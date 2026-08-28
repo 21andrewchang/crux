@@ -113,6 +113,23 @@ struct ProfileView: View {
     private static let restartsForDevelopment = false
     #endif
 
+    /// Whether the way out plays the screen again instead of leaving it. On while the
+    /// ritual is what is being worked on: the pledge is three seconds of animation at
+    /// the end of a reveal that takes another three, and the only way to judge either
+    /// is to watch them — which at a relaunch a go is most of a minute for six seconds
+    /// of screen.
+    ///
+    /// Nothing is undone by it but this screen. The quiz's answers are untouched, so
+    /// the grade it plays back to is the same grade every time.
+#if DEBUG
+    // Flip to true to have the button play the screen again instead of opening the app.
+    private static let replaysForDevelopment = false
+    #else
+    // Release — TestFlight and the App Store — can never carry a development switch,
+    // whatever the line above happens to say when a build is cut.
+    private static let replaysForDevelopment = false
+    #endif
+
     /// Opened from the app rather than walked into at the end of the first run: the
     /// same chart and the same numbers, settled rather than played, with nothing asked
     /// for underneath. Somebody coming back to read their profile has already sat
@@ -179,6 +196,299 @@ struct ProfileView: View {
     /// the screen owns the choice, the same way the paywall does.
     @State private var plan: Store.Plan = .yearly
 
+    // MARK: The pledge
+
+    /// How far through the hold, 0 to 1. Everything the ritual does is read off this
+    /// one number — the rays, the spokes, the fill on the button — so letting go can
+    /// simply run it backwards and get the whole thing back rather than having to undo
+    /// four animations in the right order.
+    @State private var holdProgress: Double = 0
+    /// Whether a thumb is on the button right now.
+    @State private var holding = false
+    /// Whether the pledge is made. One way only: nothing on this screen takes it back.
+    @State private var committed = false
+    /// How many spokes have been pushed out to the goal so far.
+    @State private var pushed = 0
+    /// Where the six spokes sat before any of this — what letting go puts them back to.
+    @State private var resting: [Double] = []
+    /// Whether the shape has taken the goal's colour, which happens on the last spoke.
+    @State private var recoloured = false
+    /// Whether the number has become the grade they just committed to.
+    @State private var showsGoal = false
+    /// How bright the rays are, kept apart from `holdProgress` so they can be held up
+    /// through the moment the grade changes and then faded on their own.
+    @State private var rayFade: Double = 1
+    /// Whether the way out is up. It replaces the button that was held, once there is
+    /// nothing left to hold it for.
+    @State private var wayOut = false
+    /// How far the shockwave has got, 0 before it goes and 1 once it is spent.
+    @State private var shock: Double = 0
+    /// The size the new grade arrives at before it settles. Over one, so it comes out
+    /// of the light bigger than it means to be and drops into place — the difference
+    /// between a number appearing and a number landing.
+    @State private var punch: Double = 1
+    /// The chart's own flinch on the same beat.
+    @State private var chartPunch: Double = 1
+    /// The orb's size once the finale has taken it off the hold. Nil while the hold
+    /// still owns it.
+    @State private var orbFinale: Double?
+    /// What is left of the grade's own light. One on the way up, and pulled to nothing
+    /// at the moment the pledge lands.
+    @State private var bloomCollapse: Double = 1
+    /// The hold, winding or unwinding — held so a thumb landing mid-unwind stops it
+    /// dead rather than racing it.
+    @State private var ritual: Task<Void, Never>?
+
+    /// How long the hold takes end to end — set by the six spokes rather than chosen:
+    /// with `spokesBy` of it spent on them, this comes to a little over four tenths of
+    /// a second a corner.
+    ///
+    /// Found by walking down from a second each and then back up from a third. Both
+    /// ends are real. Two things need about a third of a second between them to be
+    /// counted rather than fused, so six corners have a floor somewhere near two
+    /// seconds and anything under it is a blur however clearly each one is drawn. The
+    /// ceiling is the pledge rather than the chart: a hold is a decision up to about
+    /// three seconds and a wait after it, and past that people start checking whether
+    /// the thing is broken instead of deciding anything. Four tenths a corner sits
+    /// clear of the floor with the whole hold still under the ceiling.
+    private static let holdTime: TimeInterval = 3
+    /// How much faster it drains than it fills. Letting go should undo the thing far
+    /// quicker than making it, so backing out never feels like a second commitment —
+    /// and at seven seconds an even-handed release would be a punishment.
+    private static let releaseRate: Double = 4
+    /// The share of the hold the six spokes are spread across. The last of it is left
+    /// clear so the grade has a beat of its own to change in rather than arriving in
+    /// the middle of the chart still moving.
+    private static let spokesBy: Double = 0.86
+
+    /// Where a spoke goes when it is pushed out: the goal's ring, the same for all six,
+    /// because a goal grade is not a shape to be guessed at — it is what every one of
+    /// them has to reach.
+    private var goalReach: Double { dreamBase / Double(Self.bands.count) }
+
+    /// What the grade reads, and what colour it is in. One number rather than a pair:
+    /// the distance between the two is shown by watching one become the other, and an
+    /// arrow saying the same thing underneath would be the screen explaining its own
+    /// best moment.
+    private var shownGrade: String {
+        showsGoal ? grade(for: "goalGrade") : grade(for: "grade")
+    }
+    private var shownTier: GradeTier { showsGoal ? dreamTier : tier }
+
+    /// The shape's colour, which turns over on the last spoke rather than creeping
+    /// across all six. A gradual recolour reads as a slider being dragged; all at once,
+    /// on the beat the last corner lands, reads as the thing having changed.
+    private var liveTint: Color { recoloured ? dreamTier.color : tint }
+
+    /// Where the grade's light starts, as a share of the hold. Not at nothing.
+    ///
+    /// The thumb is answered instantly, but by the shake rather than by the glow. Those
+    /// are two different jobs and they were being done by one thing. A tremble is a
+    /// reaction — it says *felt that*, and it can start at full strength on the first
+    /// frame because a reaction has no build to it. Light is a consequence, and a
+    /// consequence that is already there before anything has happened is not a
+    /// consequence at all; it is just the screen looking different while you hold it.
+    ///
+    /// So nothing glows for the first fifth. The grade shakes on its own, and only once
+    /// it has been shaking a while does it start to give off anything — which is also
+    /// the order the thing being depicted would happen in.
+    private static let glowFrom: Double = 0.2
+
+    /// How far past that start the hold has got, 0 to 1.
+    private var glowAfter: Double {
+        guard holdProgress > Self.glowFrom else { return 0 }
+        return (holdProgress - Self.glowFrom) / (1 - Self.glowFrom)
+    }
+
+    /// How bright it is. Bent towards the start of what is left, so that once it does
+    /// begin it arrives rather than creeps.
+    private var glowIn: Double { pow(glowAfter, 0.55) }
+
+    /// How big the orb is. Nothing at all until the pledge lands, and then the finale
+    /// owns it outright.
+    ///
+    /// It does not grow into the hold, and this is the one thing worth getting right
+    /// about it. Every version that had the light building — a dot that opened, crept,
+    /// and threw itself wide — was reasoning about what light *does*, and the reference
+    /// does the opposite: the flash is not the end of a build, it is an event with
+    /// nothing in front of it. One frame there is an egg and the next there is a ball
+    /// of light the size of the screen. What makes that land is precisely that nothing
+    /// warned you.
+    private var orbScale: Double { orbFinale ?? 0 }
+
+    // MARK: Holding it down
+
+    /// A thumb has landed. Anything already running — the idle glitch, an unwind still
+    /// draining — is stopped first, so the two can never be moving the same numbers in
+    /// opposite directions.
+    private func beginHold() {
+        guard !committed else { return }
+        ritual?.cancel()
+        holding = true
+        ritual = Task { @MainActor in await wind() }
+    }
+
+    /// And has come off it. Everything runs backwards from wherever it got to.
+    private func endHold() {
+        guard !committed else { return }
+        ritual?.cancel()
+        holding = false
+        ritual = Task { @MainActor in await unwind() }
+    }
+
+    /// The hold itself: the number climbs, the spokes go out behind it, and the taps
+    /// under the thumb come closer together the further in it gets — which is the only
+    /// way the phone can say "keep going" without a word on screen.
+    private func wind() async {
+        let tick = UIImpactFeedbackGenerator(style: .light)
+        let land = UIImpactFeedbackGenerator(style: .rigid)
+        tick.prepare()
+        land.prepare()
+        var nextTick = holdProgress + 0.04
+
+        while holdProgress < 1 {
+            try? await Task.sleep(for: .milliseconds(16))
+            if Task.isCancelled { return }
+            holdProgress = min(1, holdProgress + 0.016 / Self.holdTime)
+            // The whole of the answer to the thumb, and it starts at once. Not from
+            // nothing and up: a reaction that fades in is not a reaction. There is a
+            // real tremble on the first frame the finger is down, and it grows from
+            // there — so the screen says *felt that* immediately, and then says it
+            // harder for three seconds.
+            shake = .random(in: -1...1) * (3.5 + 4.5 * holdProgress)
+            push(to: holdProgress, using: land)
+
+            if holdProgress >= nextTick {
+                tick.impactOccurred(intensity: 0.25 + 0.55 * holdProgress)
+                tick.prepare()
+                nextTick = holdProgress + max(0.010, 0.045 - 0.033 * holdProgress)
+            }
+        }
+        await complete()
+    }
+
+    /// Letting go. The same run backwards and quicker, spokes falling back in the order
+    /// they went out — nothing is left half-committed, and nothing has to be undone in
+    /// a different shape from the way it was done.
+    private func unwind() async {
+        let land = UIImpactFeedbackGenerator(style: .soft)
+        land.prepare()
+        while holdProgress > 0 {
+            try? await Task.sleep(for: .milliseconds(16))
+            if Task.isCancelled { return }
+            orbFinale = nil
+            bloomCollapse = 1
+            holdProgress = max(0, holdProgress - 0.016 / Self.holdTime * Self.releaseRate)
+            shake = .random(in: -1...1) * (3.5 + 4.5 * holdProgress) * (holdProgress > 0 ? 1 : 0)
+            push(to: holdProgress, using: land)
+        }
+        withAnimation(.linear(duration: 0.06)) { shake = 0 }
+    }
+
+    /// The chart kept in step with the hold, both ways. Reading the count off the
+    /// progress rather than counting up as it goes is what lets the release use exactly
+    /// the same code: the spokes are a function of how far in you are, not a tally of
+    /// what has happened.
+    private func push(to progress: Double, using feedback: UIImpactFeedbackGenerator) {
+        let across = min(1, progress / Self.spokesBy)
+        let want = min(Self.pillars.count, Int(across * Double(Self.pillars.count)))
+        guard want != pushed else { return }
+        let goingOut = want > pushed
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.7)) {
+            for index in min(want, pushed)..<max(want, pushed) {
+                reaches[index] = goingOut ? goalReach : resting[index]
+            }
+        }
+        feedback.impactOccurred(intensity: goingOut ? 0.75 : 0.4)
+        feedback.prepare()
+        pushed = want
+    }
+
+    /// Held all the way. The colour turns, the number becomes the one it has been
+    /// straining at since it landed, and the light that did it fades off it.
+    private func complete() async {
+        committed = true
+        withAnimation(.linear(duration: 0.08)) { shake = 0 }
+        // Everything the phone has, once. It is the only full-strength knock in the
+        // whole first run, and this is the moment it was being saved for.
+        UIImpactFeedbackGenerator(style: .heavy).impactOccurred(intensity: 1)
+        withAnimation(.linear(duration: 0.08)) { shake = 0 }
+
+        // First the grade's own light is pulled in. Everything that has been building
+        // for three seconds goes, fast, and for a tenth of a second there is less on
+        // the screen than there was — which is the only way an explosion has anywhere
+        // to come from. A new light growing out of an old one still glowing is two
+        // lights; a new light out of a point that has just gone dark is one event.
+        withAnimation(.easeIn(duration: 0.14)) { bloomCollapse = 0 }
+        try? await Task.sleep(for: .milliseconds(130))
+        if Task.isCancelled { return }
+
+        // And then the blue comes out of that point. Set small and thrown wide in an
+        // eighth of a second — eased *out*, so it is at its fastest in the first frame
+        // and has already covered most of the distance before the eye has caught up.
+        orbFinale = 0.18
+        withAnimation(.easeOut(duration: 0.13)) { orbFinale = 1.28 }
+        withAnimation(.easeInOut(duration: 0.35)) { recoloured = true }
+        shock = 0
+        withAnimation(.easeOut(duration: 0.85)) { shock = 1 }
+        withAnimation(.spring(response: 0.18, dampingFraction: 0.5)) { chartPunch = 1.05 }
+
+        // Then it keeps going, slowly, for the best part of a second. The second rate
+        // is what stops it reading as a single pop: something that bursts and then
+        // holds is a shape that appeared, while something that bursts and then *keeps
+        // swelling* is under pressure, and the difference between the two is most of
+        // what makes this feel like anything at all.
+        try? await Task.sleep(for: .milliseconds(130))
+        if Task.isCancelled { return }
+        withAnimation(.easeOut(duration: 0.8)) { orbFinale = 1.58 }
+
+        try? await Task.sleep(for: .milliseconds(560))
+        if Task.isCancelled { return }
+
+        // The new grade arrives *inside* the light rather than after it, which is the
+        // thing the reference gets right and every version of this before it got wrong.
+        // It is put there while it is still washed out — barely visible, and already
+        // present — so what follows is the light uncovering something rather than
+        // delivering it.
+        showsGoal = true
+        // Set small, and left small while the light comes down on top of it. The number
+        // is inside the orb at this point and washed out anyway, so nothing is seen —
+        // what this buys is the direction it will travel when it is.
+        punch = 0.45
+
+        // The light comes down hard, and it comes down *to the number*. Not to nothing:
+        // an orb that shrinks straight out of existence from full width is a thing being
+        // switched off, and the eye has nowhere to be while it happens. Landing on the
+        // grade's own size first makes the collapse point at something — for two frames
+        // the light is exactly as big as the answer, which is the moment the whole
+        // screen has been walking towards.
+        withAnimation(.easeIn(duration: 0.17)) { orbFinale = 0.32 }
+        withAnimation(.easeOut(duration: 0.4)) { rayFade = 0 }
+        try? await Task.sleep(for: .milliseconds(170))
+        if Task.isCancelled { return }
+
+        // And then the last of it goes in a tenth of a second with the grade popping on
+        // the same frame. These two are one event and have to be timed as one: the light
+        // does not vanish and then the number arrive, the number is what the light turns
+        // into. Anything between them and it reads as two animations queued up.
+        //
+        // The two go opposite ways, and that is the whole of it. Both shrinking is one
+        // thing settling — a light and a number arriving at their resting sizes
+        // together, which is a screen finishing an animation. The light closing while
+        // the number opens is one thing *becoming* another: the size the orb gives up
+        // is the size the grade takes, and for a frame in the middle they are the same
+        // size going in opposite directions.
+        withAnimation(.easeIn(duration: 0.1)) { orbFinale = 0 }
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.5)) { punch = 1 }
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { chartPunch = 1 }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+
+        try? await Task.sleep(for: .milliseconds(420))
+        if Task.isCancelled { return }
+        withAnimation(.easeInOut(duration: 0.35)) { wayOut = true }
+    }
+
+
     private var answers: [String: String] { onboarding.answers }
 
     /// The line over the plans. It says nothing about the trial, because the row under
@@ -190,8 +500,8 @@ struct ProfileView: View {
     /// The way off the profile when there is nothing to buy: the same button in the
     /// same place the purchase footer's Continue sat, without the rows above it.
     private var freeContinue: some View {
-        Button(action: Self.restartsForDevelopment ? onboarding.reset : onFinish) {
-            Text("Continue")
+        Button(action: way) {
+            Text("Let's Go")
                 .font(.headline)
                 .foregroundStyle(.black)
                 .frame(maxWidth: .infinity)
@@ -200,6 +510,68 @@ struct ProfileView: View {
         }
         .buttonStyle(.plain)
     }
+
+    /// What the way out does: leave, start the whole first run over, or — while the
+    /// ritual is being worked on — play this screen again.
+    private func way() {
+        if Self.replaysForDevelopment { replay() }
+        else if Self.restartsForDevelopment { onboarding.reset() }
+        else { onFinish() }
+    }
+
+    /// Back to the top of the screen, with everything the reveal and the pledge touched
+    /// put back where it started.
+    ///
+    /// Written out rather than swapped for a fresh view behind an `id`, which would do
+    /// the same thing in one line: the fresh view would arrive with the chart already
+    /// drawn for a frame before its task got going, and a replay that flashes the answer
+    /// before playing it is no use for judging the thing it is meant to be showing.
+    private func replay() {
+        ritual?.cancel()
+        chartIn = false
+        landed = Array(repeating: false, count: Self.pillars.count)
+        reaches = []
+        dreamReaches = []
+        stage = 0
+        infoIn = false
+        gradeIn = false
+        dreamIn = false
+        goalIn = false
+        slide = 0
+        shake = 0
+        finished = false
+
+        holdProgress = 0
+        holding = false
+        committed = false
+        pushed = 0
+        resting = []
+        recoloured = false
+        showsGoal = false
+        rayFade = 1
+        orbFinale = nil
+        bloomCollapse = 1
+        wayOut = false
+        shock = 0
+        punch = 1
+        chartPunch = 1
+
+        Task { @MainActor in await run() }
+    }
+
+    /// How far the light sits above the middle of the box the number is laid out in.
+    ///
+    /// A line of type is not centred on its own glyphs. The box runs from the ascender
+    /// down past the descender, and "V8" uses all of the first and none of the second —
+    /// so the middle of the box is a good deal below the middle of the number, and a
+    /// light centred on the box hangs off the bottom of what it is supposed to be coming
+    /// out of. Measured off the grade size rather than set in points, because the number
+    /// shrinks when a grade runs to three characters and the light has to come up with
+    /// it.
+    private var lightRise: CGFloat { gradeSize * 0.19 }
+
+    /// How far the whole column is dropped off the top of the screen.
+    private static let columnDrop: CGFloat = 48
 
     /// Where the chart-and-grades block sits, as a drop from the top of the column.
     ///
@@ -287,6 +659,7 @@ struct ProfileView: View {
             // to the top and the chart take a size down with it.
             VStack(spacing: 0) {
                 chart
+                    .scaleEffect(chartPunch)
                     .padding(.top, 8)
                     // The labels come down with the rings because the whole chart is
                     // scaled rather than redrawn smaller.
@@ -312,6 +685,12 @@ struct ProfileView: View {
                     }
             }
             .offset(y: blockOffset)
+            // Over everything under it. The light is drawn on the grade, and the grade
+            // is the first thing in the column — so by the ordinary rules the plan and
+            // the pledge, being later siblings, paint straight over the top of a burst
+            // that is supposed to be washing them out. Nothing here takes a touch, so
+            // lifting it costs nothing but the layer it should always have been on.
+            .zIndex(1)
 
             Spacer(minLength: 8)
 
@@ -344,14 +723,53 @@ struct ProfileView: View {
             // costs: the plans and their small print are gone and Continue opens the
             // app. Everything behind them — the store, the products, the purchase — is
             // untouched, waiting on the flag rather than removed.
+            // Where the plans used to be, and doing their job. The wall was not just a
+            // price — it was the screen's third beat, and the screen was built on three.
+            if !Onboarding.showsPaywall, !Self.days.isEmpty, !chosenDays.isEmpty {
+                week
+                    // Faded up where it belongs rather than travelled into place. The
+                    // rise was borrowed from the way the corners and the grade arrive,
+                    // and it does not belong on this: those are the screen making its
+                    // argument a piece at a time, and this is a fact that was already
+                    // true before the screen opened. A block that slides on reads as
+                    // being introduced; the plan is not being introduced, it is being
+                    // shown back.
+                    .opacity(finished ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.5).delay(0.15), value: finished)
+                    // A fixed gap to the footer, and no spacer under it.
+                    //
+                    // It used to sit between two spacers, which centred it in whatever
+                    // was left over — and "whatever was left over" is not a constant.
+                    // The chart takes a size down on the last beat of the reveal and
+                    // hands its space back, so the leftover grew, so the block centred
+                    // in it slid down. That read as the plan animating for no reason
+                    // anybody could name, at the exact moment the screen should be
+                    // still.
+                    //
+                    // Measured off the button instead, which never moves. The plan is
+                    // furniture at the foot of the screen next to the way out, and
+                    // furniture should not be positioned by what the artwork above it
+                    // happens to be doing.
+                    .padding(.bottom, 76)
+            }
+
             Group {
                 if Onboarding.showsPaywall {
                     PurchaseFooter(plan: $plan, onPurchase: onFinish,
                                    replay: Self.restartsForDevelopment ? onboarding.reset : nil)
-                } else {
+                } else if wayOut {
                     freeContinue
+                        .transition(.opacity)
+                } else {
+                    HoldToCommit(progress: holdProgress, holding: holding)
+                        .transition(.opacity)
                 }
             }
+            // One height for whatever is in it, anchored to the bottom. The two things
+            // that live here are different sizes, and without this the swap between them
+            // moved the plan and the spacing around it — a layout change dressed up as
+            // an animation, at the exact moment the screen is meant to be still.
+            .frame(height: HoldToCommit.height, alignment: .bottom)
                 .opacity(finished ? 1 : 0)
                 .offset(y: finished ? 0 : 16)
                 .animation(.spring(response: 0.6, dampingFraction: 0.88), value: finished)
@@ -361,10 +779,34 @@ struct ProfileView: View {
         // has finished playing is the one decision on it.
         .foregroundStyle(Color.paper)
         .padding(.horizontal, 24)
+        // Everything from the top of the chart down, dropped. Taken off the top rather
+        // than added to the block, so it moves the chart, the grade and the plan
+        // together and leaves the way out where it is — the button is furniture at the
+        // bottom of the glass and has nothing to do with how the screen above it is
+        // composed. On a phone the block was sitting high enough that the chart's top
+        // labels crowded the status bar and the whole thing read as having slipped.
+        .padding(.top, Self.columnDrop)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
+        // The whole screen is the button. There is exactly one thing to do here and
+        // nowhere else to put a finger, so drawing a target around part of the glass
+        // would be telling somebody to aim at something that cannot be missed.
+        //
+        // A day rather than `.infinity`: the point is only that the press never
+        // completes, and an infinite duration is a number SwiftUI does arithmetic on —
+        // given one, it reports nothing at all, on a pointer or a finger.
+        .contentShape(.rect)
+        .onLongPressGesture(minimumDuration: 86_400, maximumDistance: .infinity) {
+            // Never reached — nobody holds it for a day.
+        } onPressingChanged: { down in
+            guard finished, !committed else { return }
+            if down { beginHold() } else { endHold() }
+        }
         .task(run)
+        // The hold is driven from a task of its own rather than by the view, so it
+        // outlives `run`'s unless it is told not to.
+        .onDisappear { ritual?.cancel() }
     }
 
     // MARK: - The chart
@@ -397,7 +839,7 @@ struct ProfileView: View {
                 // the only shape on the chart and is drawn like it; next to what it is
                 // being read against it is the smaller, dimmer of the two, which is the
                 // whole point being made.
-                shape(radius: radius, reaches: reaches, tint: tint)
+                shape(radius: radius, reaches: reaches, tint: liveTint)
                     .opacity(dreamIn ? 0.45 : 1)
                 labels(radius: radius, center: center)
             }
@@ -423,20 +865,68 @@ struct ProfileView: View {
     /// because it is the only writing on the screen; once the dream is up it steps down
     /// to make room for the one it is being read against.
     private var grades: some View {
-        HStack(spacing: 16) {
+        HStack(alignment: .lastTextBaseline, spacing: 0) {
+            // A full-size number, drawn nowhere and no wider than nothing, that the row
+            // is laid out against — so the line the grade sits on never moves, whatever
+            // is in the row beside it.
+            Text("V")
+                .font(.system(size: gradeSize, weight: .bold))
+                .frame(width: 0)
+                .hidden()
+
             // Full strength when the profile is being read rather than sold. Dimming
             // is only ever relative — it is what makes this number recede next to the
             // goal grade arriving beside it — and on a sheet where no goal ever comes,
             // a number mixed halfway to black is just a grade drawn wrong. The wall's
             // copy of this screen is untouched: it still has something to recede for.
-            grade(grade(for: "grade"), tier: tier, dim: !isReview)
+            grade(isReview ? grade(for: "grade") : shownGrade,
+                  tier: isReview ? tier : shownTier,
+                  // Full strength. The dimming was only ever relative — it made this
+                  // number recede next to a goal grade arriving beside it — and there
+                  // is no longer anything arriving beside it. What was two numbers and
+                  // an arrow is one number that becomes the other.
+                  dim: false, shining: !isReview && showsGoal)
                 // Last of all, and on the same spring the corners land on, so it reads
                 // as the seventh beat of the same reveal rather than as a caption.
                 .scaleEffect(gradeIn ? 1 : 0.6)
                 .opacity(gradeIn ? 1 : 0)
-                // And then it starts to go. The shudder is on this number alone —
-                // nothing else on the screen moves — so what is coming reads as
-                // something happening to it rather than to the phone.
+                // And the drop into place on the far side of the light.
+                .scaleEffect(punch)
+                .background {
+                    if !isReview {
+                        Shockwave(progress: shock, tint: dreamTier.color)
+                            .frame(width: 300, height: 300)
+                    }
+                }
+                // The grade's own light, behind it, pulled back in as the white takes
+                // over.
+                .background {
+                    if !isReview {
+                        HatchGlow(progress: glowIn, spread: glowAfter,
+                                  tint: shownTier.color)
+                            .frame(width: 380, height: 380)
+                            .offset(y: -lightRise)
+                            // Taken in rather than switched off. Scaled down as well as
+                            // faded, so the last thing the old grade's light does is
+                            // collapse into the number — which is the point the new
+                            // light then comes out of.
+                            .scaleEffect(0.2 + 0.8 * bloomCollapse)
+                            .opacity(rayFade * bloomCollapse)
+                    }
+                }
+                // And the white over the top of it, which is what the grade goes into
+                // and comes out of. This is the whole trick, and it is the oldest one
+                // there is: the number is not seen to change, because at the moment it
+                // changes there is nothing there to watch.
+                .overlay {
+                    if !isReview {
+                        HatchOrb(scale: orbScale, tint: dreamTier.color)
+                            .offset(y: -lightRise)
+                    }
+                }
+                // The tremble under the hold. It belongs to the hold and only the hold:
+                // a number twitching at nobody reads as a rendering fault rather than
+                // as tension.
                 .offset(x: shake)
             // Taken into the row before it can be seen: the space it needs is what
             // carries the grade already there over to the left, and only once that has
@@ -454,6 +944,14 @@ struct ProfileView: View {
                             style: StrokeStyle(lineWidth: 3, lineCap: .butt,
                                                lineJoin: .miter, miterLimit: 12))
                     .frame(width: 30, height: 18)
+                    // The row's spacing, carried here rather than set on the stack: the
+                    // stack has a zero-width anchor at the front of it.
+                    .padding(.horizontal, 16)
+                    .offset(x: gradeSize * 0.04)
+                    // A drawing has no baseline, so it is given one — below the middle
+                    // of the taller number, which is where the eye expects a mark that
+                    // is smaller than both.
+                    .alignmentGuide(.lastTextBaseline) { $0[.bottom] + gradeSize * 0.18 }
                     .opacity(goalIn ? 1 : 0)
                     // Put into the row with no transition of its own: the fade is the
                     // one above, and SwiftUI's default insert fading underneath it was
@@ -470,6 +968,54 @@ struct ProfileView: View {
         // grade already there was re-centred in the new height — so what should have
         // been a step to the left was a step down and to the left.
         .frame(height: gradeSize * 1.24)
+    }
+
+    /// The week they promised, under the grades and above the way out.
+    ///
+    /// The same seven circles the quiz's last question was answered on, with nothing to
+    /// tap — shown back rather than summarised, because "3 days a week" is a number and
+    /// this is the shape they drew themselves one screen ago. Grey and white, no tint:
+    /// everything with a colour on this screen is the grade ladder.
+    private var week: some View {
+        VStack(spacing: 16) {
+            // Caps, and half again the size of the chart's axis labels — which are the
+            // only other uppercase on the screen. They name a spoke; this names a
+            // section, and at their size it read as a seventh spoke come loose.
+            Text("Training Plan")
+                .font(.system(size: 15, weight: .semibold))
+                .tracking(1.4)
+                .textCase(.uppercase)
+                .foregroundStyle(Color.paper.opacity(0.5))
+
+            HStack(spacing: Self.dayGap) {
+                ForEach(Self.days, id: \.self) { day in
+                    let isOn = chosenDays.contains(day)
+                    Text(day.prefix(1))
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(isOn ? Color.black : Color.paper.opacity(0.3))
+                        .frame(width: Self.dayCell, height: Self.dayCell)
+                        .background(isOn ? Color.paper : Color.paper.opacity(0.07),
+                                    in: .circle)
+                }
+            }
+        }
+    }
+
+    private static let dayGap: CGFloat = 9
+    private static let dayCell: CGFloat = 40
+
+    /// The days the quiz offered, in the order it offered them — read off the question
+    /// itself rather than written out a second time, so the week drawn here can never
+    /// fall out of step with the week that was answered.
+    private static var days: [String] {
+        QuizView.questions.first { $0.id == "schedule" }?.options ?? []
+    }
+
+    /// The ones they ticked. Stored the way every list answer is, comma separated.
+    private var chosenDays: Set<String> {
+        Set((answers["schedule"] ?? "").components(separatedBy: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty })
     }
 
     /// Bold, tight, and the system face rather than the rounded one — a grade is a
@@ -606,7 +1152,19 @@ struct ProfileView: View {
     private var gradeSize: CGFloat {
         let long = max(grade(for: "grade").count, grade(for: "goalGrade").count) > 2
         if isReview { return long ? 62 : 86 }
-        return long ? 84 : 116
+        // Full size on the wall, whatever the grades are.
+        //
+        // This used to shrink by a third the moment either grade ran to three
+        // characters, and that was right when the two of them shared a line: "V7 → V10"
+        // at full size does not fit across a phone, and the pair had to be set to
+        // whichever half was wider or the two numbers looked like two typefaces.
+        //
+        // There is no pair now. One number is on screen at a time and "V17" alone is
+        // comfortably inside the margins at 116, so the rule was doing nothing but
+        // punishing anybody whose goal happened to reach double figures — a smaller
+        // number for a bigger ambition, which is precisely backwards on the one screen
+        // where the number is the entire point.
+        return 116
     }
 
     /// How much room outside the rings the axis labels need — two lines of text either
@@ -866,8 +1424,26 @@ struct ProfileView: View {
     /// band its spoke lands in. The two ladder answers are already written as "V6" —
     /// there is nothing to convert, and converting is how a fact becomes an estimate.
     private func grade(for key: String) -> String {
-        let measure: BodyMeasure = key == "goalGrade" ? .goalGrade : .grade
-        return answers[key] ?? measure.answer(metric: measure.start)
+        key == "goalGrade" ? goalGrade : projectGrade
+    }
+
+    /// The grade they said they are on.
+    private var projectGrade: String {
+        answers["grade"] ?? BodyMeasure.grade.answer(metric: BodyMeasure.grade.start)
+    }
+
+    /// The grade they said they are after — never at or under the one they are on.
+    ///
+    /// The quiz stopped offering those rungs, so nothing written today can land here;
+    /// what can is an answer given before the ladder had a floor, and it would be read
+    /// out as "V7 → V5" in the largest type anywhere in the app. So the reading is
+    /// guarded as well as the writing.
+    private var goalGrade: String {
+        let measure = BodyMeasure.goalGrade
+        let saved = answers["goalGrade"] ?? measure.answer(metric: measure.start)
+        let now = BodyMeasure.grade.value(from: projectGrade)
+        guard measure.value(from: saved) <= now else { return saved }
+        return measure.answer(metric: min(now + 1, measure.scale.range.upperBound))
     }
 
     /// The ring the goal grade sits on — the whole dream shape, since every corner of it
@@ -1030,83 +1606,12 @@ struct ProfileView: View {
     /// that what is drawn is a point rather than a shape.
     private static let dot = 0.018
 
-    /// The wait between one corner landing and the next. Even, and slow enough that no
-    /// two are ever on screen at once — six corners is six things being said, and the
-    /// screen is only worth having if each of them is read.
-    private static let cadence: Double = 0.48
-
-    /// The number already on screen, coming apart at the seams. A dozen quick throws
-    /// either side of its place, each one further than the last and each with a knock
-    /// under the finger, so the screen is plainly winding up to something by the time it
-    /// happens.
-    ///
-    /// The knocks ramp in strength along with the throws. A rumble at one level is a
-    /// phone buzzing; a rumble that is getting worse is a warning.
-    private func shudder() async {
-        let rumble = UIImpactFeedbackGenerator(style: .soft)
-        rumble.prepare()
-        let steps = 12
-        for step in 0..<steps {
-            let share = Double(step) / Double(steps - 1)
-            withAnimation(.linear(duration: 0.042)) {
-                shake = (step.isMultiple(of: 2) ? -1 : 1) * (1.5 + 7 * share)
-            }
-            rumble.impactOccurred(intensity: 0.25 + 0.6 * share)
-            try? await Task.sleep(for: .milliseconds(42))
-            if Task.isCancelled { return }
-        }
-        withAnimation(.linear(duration: 0.04)) { shake = 0 }
-    }
-
-    /// Continue, twice over: the first press brings the dream up beside the profile,
-    /// the second leaves the screen. One button rather than two, because the second
-    /// chart is the rest of this screen and not the next one.
-    private func next() {
-        guard slide == 0 else {
-            onFinish()
-            return
-        }
-        // A dot in the middle of the chart, which is what it opens out of. The profile
-        // grows from a small hexagon because it is being built corner by corner and has
-        // to be a shape the whole way; this one arrives all at once and shouldn't
-        // announce its six sides before it has any.
-        dreamReaches = Array(repeating: Self.dot, count: Self.pillars.count)
-        // The hit the shudder was building to, and the number is thrown off the middle
-        // of the screen by it. Heavy at full strength — the one time the phone is asked
-        // for everything it has — and the spring is quick and loose so the grade is
-        // knocked left rather than carried there.
-        UIImpactFeedbackGenerator(style: .heavy).impactOccurred(intensity: 1)
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.68)) { slide = 1 }
-        Task { @MainActor in
-            let tap = UIImpactFeedbackGenerator(style: .rigid)
-            tap.prepare()
-            // Then the number that room was made for — and with it, in the middle of
-            // the chart, the dot it is about to open out of. They arrive together
-            // because they are the same thing said twice: the grade, and the shape it
-            // asks for.
-            try? await Task.sleep(for: .milliseconds(200))
-            withAnimation(.spring(response: 0.44, dampingFraction: 0.78)) { goalIn = true }
-            withAnimation(.easeOut(duration: 0.2)) { dreamIn = true }
-            tap.impactOccurred()
-            tap.prepare()
-            // And then what the dot opens into, behind the shape already there.
-            try? await Task.sleep(for: .milliseconds(320))
-            // Every corner at once, unlike the profile's: the dream isn't six things
-            // being said, it's one — this, evenly, all the way round.
-            withAnimation(.spring(response: 0.75, dampingFraction: 0.78)) {
-                dreamReaches = Array(repeating: dreamBase / Double(Self.bands.count),
-                                     count: Self.pillars.count)
-            }
-            tap.impactOccurred()
-
-            // The gap is drawn and read; now the block gives up the middle of the
-            // screen, and what it makes room for is the only thing left to do here.
-            try? await Task.sleep(for: .milliseconds(700))
-            withAnimation(.spring(response: 0.62, dampingFraction: 0.9)) { stage = 2 }
-            try? await Task.sleep(for: .milliseconds(220))
-            finished = true
-        }
-    }
+    /// The wait between one corner landing and the next. Even, and far enough apart
+    /// that no two are ever on screen at once — six corners is six things being said,
+    /// and the screen is only worth having if each of them is read. Only just far
+    /// enough, though: the gap that makes them countable is a good deal shorter than it
+    /// sounds like, and everything past it is the reveal idling.
+    private static let cadence: Double = 0.34
 
     /// Rings first, then the corners one at a time, each with a tap under the finger.
     @Sendable
@@ -1173,7 +1678,7 @@ struct ProfileView: View {
             if Task.isCancelled { return }
         }
 
-        try? await Task.sleep(for: .milliseconds(320))
+        try? await Task.sleep(for: .milliseconds(240))
         if Task.isCancelled { return }
         // Up by half the height of what is about to appear under it — the chart stays
         // full size, and the pair ends up centred where the chart alone just was.
@@ -1185,19 +1690,28 @@ struct ProfileView: View {
             withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) { infoIn = true }
         }
 
-        try? await Task.sleep(for: .milliseconds(300))
+        try? await Task.sleep(for: .milliseconds(220))
         if Task.isCancelled { return }
         withAnimation(.spring(response: 0.46, dampingFraction: 0.66)) { gradeIn = true }
         tap.impactOccurred()
 
-        // Long enough to read what you climb, and no longer — then the number starts
-        // to shake, which is the screen saying this isn't the end of it before a word
-        // of it has been read.
-        try? await Task.sleep(for: .milliseconds(650))
+        // Long enough to read what you climb, and no longer.
+        try? await Task.sleep(for: .milliseconds(420))
         if Task.isCancelled { return }
-        await shudder()
+
+        // Where the six of them are sitting, so letting go of the hold has somewhere
+        // to put them back to.
+        resting = reaches
+
+        // The block gives up the middle of the screen, and the plan and the pledge come
+        // up under it. Nothing else happens on its own from here. The screen used to
+        // finish itself — it shuddered, the goal arrived beside the grade, and the
+        // person watching had nothing to do but agree with it. Everything past this
+        // point is now theirs: the goal is not shown to them, it is taken.
+        withAnimation(.spring(response: 0.62, dampingFraction: 0.9)) { stage = 2 }
+        try? await Task.sleep(for: .milliseconds(160))
         if Task.isCancelled { return }
-        next()
+        finished = true
     }
 }
 

@@ -32,6 +32,11 @@ struct QuizView: View {
         /// Answered with a number instead of a list: the rows give way to a ruler, and
         /// `options` goes unread.
         var measure: BodyMeasure?
+        /// Answered by drawing a week: the options are the seven days and they are laid
+        /// out as seven circles in a row instead of seven rows in a column.
+        /// `allowsMultiple` still does all the work — this only changes how the same
+        /// answer is drawn, so ticking, restoring and recording are untouched.
+        var picksDays = false
         /// A quiet line under the question, for the ones that need a word of
         /// explanation — what a term means, or that more than one answer is allowed.
         /// It sits inside the space the header already holds, so adding one to a
@@ -55,10 +60,11 @@ struct QuizView: View {
                                      "Recovery"]
 
     // Ordered by how much thinking each one costs, cheapest first: facts about you,
-    // then facts about your climbing, then a judgement about yourself, and only at the
-    // end what you want out of the app — the one question worth arriving at with the
-    // rest already said. The three numbers open it, on a ruler rather than a list,
-    // because the quickest thing to answer should be the thing that is already up.
+    // then facts about your climbing, then a judgement about yourself, then what you
+    // want out of the app, and last of all the week you are promising to give it. The
+    // three numbers open it, on a ruler rather than a list, because the quickest thing
+    // to answer should be the thing that is already up; the schedule closes it because
+    // it is the only answer that costs somebody something they have not spent yet.
     static let questions: [Question] = [
         .init(id: "height", title: "How tall are you?", options: [], measure: .height),
         .init(id: "weight", title: "What do you weigh?", options: [], measure: .weight),
@@ -89,10 +95,6 @@ struct QuizView: View {
               measure: .goalGrade),
         .init(id: "experience", title: "How long have you been climbing?",
               options: ["Just started", "Under a year", "1–3 years", "3+ years"]),
-        .init(id: "frequency", title: "How often do you climb?",
-              options: ["Once a week", "Twice a week", "3–4 times", "Almost daily"]),
-        .init(id: "competes", title: "Do you compete?",
-              options: ["No", "I'd like to", "Local comps", "Regionals or higher"]),
         // Weaknesses first: easier to name than strengths, and naming them makes the
         // strengths screen a relief rather than a boast. The same ten rows twice over,
         // marked red then green — the second screen keeps the red so it reads as one
@@ -134,6 +136,22 @@ struct QuizView: View {
               note: "Rough estimate. Do not test your limit."),
         .init(id: "goal", title: "What are you here for?",
               options: ["Send a project", "Get stronger", "Fix my technique", "Track my sessions"]),
+        // Last, and last by the same rule that put the rulers first: this is the most
+        // expensive question in the quiz. Everything before it is something they
+        // already know about themselves and only have to say; this one is a promise
+        // about days of their week that have not happened yet, and nobody makes one of
+        // those on the opening screen of an app they installed four minutes ago.
+        //
+        // A week rather than a count. "3–4 times" is a fact about an average month and
+        // there is nothing to be done with it; the days themselves are a commitment,
+        // and the only answer in the whole quiz the app can hold somebody to without
+        // being at the wall — because it knows what day it is. Asked in the future
+        // tense on purpose: this is not a measurement of last month, it is a plan.
+        .init(id: "schedule", title: "Which days will you climb?",
+              options: ["Monday", "Tuesday", "Wednesday", "Thursday",
+                        "Friday", "Saturday", "Sunday"],
+              allowsMultiple: true, picksDays: true,
+              note: "Tap every day you plan to be at the wall."),
     ]
 
     /// Whether this question's rows need the screen to move: the two attribute lists
@@ -144,9 +162,17 @@ struct QuizView: View {
     /// clear at the end of a list so the last row can be reached.
     private static let arrowRoom: CGFloat = 120
 
-    /// How black either end of the screen goes: dark enough to read the question and
-    /// the arrows against, light enough that a row under it is still a row.
-    private static let veil = Color.black.opacity(0.8)
+    /// How black the foot of the screen goes under the arrows. Nearly all the way, and
+    /// deliberately not the whole way.
+    ///
+    /// It is doing a job the arrows can't: the band already swallows taps, so a row
+    /// down there genuinely isn't pressable, and the only way somebody finds that out
+    /// is by looking at it. At four fifths the rows underneath still read as rows and
+    /// still invite the thumb. This deep they read as what they are — the list carrying
+    /// on underneath something, rather than more list. Short of black on purpose: a
+    /// solid floor would be a panel with an edge, and the point of the whole screen is
+    /// that the rows run off it rather than stop at one.
+    private static let veil = Color.black.opacity(0.94)
 
     /// How far past the question the dark runs before it gives out.
     private static let fadeRun: CGFloat = 64
@@ -193,6 +219,10 @@ struct QuizView: View {
     /// Whether this screen's rows have come in yet. Dropped the moment the question
     /// changes and put back on the next pass, which is what makes them arrive at all.
     @State private var revealed = false
+    /// How wide one day of the week is, measured off the row rather than worked out
+    /// from the screen: seven circles and six gaps have to come out to exactly the
+    /// width the rest of the quiz is laid out in, on every phone.
+    @State private var dayCell: CGFloat = 44
     @State private var picked = UIImpactFeedbackGenerator(style: .medium)
     @State private var unpicked = UIImpactFeedbackGenerator(style: .light)
 
@@ -245,11 +275,25 @@ struct QuizView: View {
                 // way the rows do, so the rung under the eye sits in the middle of the
                 // glass rather than in the middle of the room left over — and the ones
                 // above it run up behind the question instead of stopping under it.
-                MeasurePicker(measure: measure, value: $measureValue)
+                MeasurePicker(measure: measure, value: $measureValue,
+                              floor: floor(for: measure))
                     .padding(.horizontal, 24)
                     .padding(.top, measure.isLadder ? 0 : chromeHeight)
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
                            alignment: measure.isLadder ? .center : .top)
+            } else if question.picksDays {
+                // Centred in what the question and the arrows leave, the way a short
+                // list is — which is also what puts it under the thumb. Hung off the
+                // question instead, it read as a caption on the words rather than as
+                // the thing being answered.
+                VStack {
+                    Spacer(minLength: 0)
+                    week
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, chromeHeight)
+                .padding(.bottom, Self.arrowRoom)
             } else {
                 optionList
             }
@@ -354,6 +398,68 @@ struct QuizView: View {
         .padding(.bottom, 24)
     }
 
+    /// The week, as seven circles Monday first.
+    ///
+    /// A row rather than a list because a week *is* a row: seven things in a fixed order
+    /// that everybody already reads left to right. The same seven as a column of rows
+    /// would be taller than the screen and would say nothing a circle doesn't — and it
+    /// would cost the one thing this shape buys, which is the whole answer on a single
+    /// line. A schedule you can see the shape of is a schedule you can keep; a schedule
+    /// you have to count down a list is a form.
+    ///
+    /// Monday first rather than whatever the locale opens its calendars on. This is a
+    /// training week, not a calendar month, and a training week starts where the week
+    /// starts — with the weekend at the end of it, where it can be read as the two days
+    /// running together that it actually is.
+    private var week: some View {
+        VStack(spacing: 20) {
+            HStack(spacing: Self.dayGap) {
+                ForEach(Array(question.options.enumerated()), id: \.element) { position, day in
+                    let isOn = chosen.contains(day)
+                    Button { tap(day) } label: {
+                        Text(day.prefix(1))
+                            // The one letter, not three. Two of the seven repeat — both
+                            // Ts and both Ss — and neither is ever read on its own:
+                            // a day here is read by where it sits in the row, the same
+                            // way it is on every calendar ever printed.
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(isOn ? Color.black : Color.white)
+                            .frame(width: dayCell, height: dayCell)
+                            .background(isOn ? Color.paper : Color.surface, in: .circle)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(day)
+                    // The same arrival the rows get, left to right instead of top to
+                    // bottom: this is one of the quiz's screens and it lands like one.
+                    .scaleEffect(revealed ? 1 : 0.88)
+                    .opacity(revealed ? 1 : 0)
+                    .animation(revealed ? Self.rowEntrance.delay(Double(position) * Self.rowStagger) : nil,
+                               value: revealed)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            // Read off the row after it has been given the full width, so the number
+            // handed back doesn't depend on the circles it is sizing.
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                dayCell = max(0, (width - Self.dayGap * 6) / 7)
+            }
+
+            // What the week comes to, said once. The circles are the answer and the
+            // count is what the answer means — and it is the line that turns four taps
+            // into a number somebody has decided about themselves.
+            Text(chosen.count == 1 ? "1 day a week" : "\(chosen.count) days a week")
+                .foregroundStyle(.white.opacity(0.45))
+                .contentTransition(.numericText())
+                .opacity(chosen.isEmpty ? 0 : 1)
+                .animation(.easeInOut(duration: 0.2), value: chosen.count)
+        }
+    }
+
+    /// What sits between two days. The circles take everything else, so this is the
+    /// only number that decides how big they are.
+    private static let dayGap: CGFloat = 8
+
     /// The rows themselves, on a screen that answers with a tap rather than a number.
     /// The list owns the whole screen — it starts at the top of the glass and ends at
     /// the bottom of it, with the question's height and the arrows' room held open as
@@ -399,11 +505,24 @@ struct QuizView: View {
         // that reaches the bottom of the glass: clear where the rows are read, four
         // fifths black from the top of the buttons down through the home indicator.
         .overlay(alignment: .bottom) {
+            // Eased rather than ruled, for the same reason the intro's clip fade is:
+            // a straight ramp in alpha is not a straight ramp to the eye — it gives up
+            // its transparency too fast at the top and then crawls, which shows as a
+            // soft band across the middle of the fade. These stops hold back at the
+            // start and take the last of the light gently.
             LinearGradient(stops: [.init(color: .clear, location: 0),
-                                   .init(color: Self.veil, location: 0.55),
+                                   .init(color: .black.opacity(0.26), location: 0.22),
+                                   .init(color: .black.opacity(0.66), location: 0.38),
+                                   .init(color: .black.opacity(0.88), location: 0.52),
+                                   .init(color: Self.veil, location: 0.66),
                                    .init(color: Self.veil, location: 1)],
                            startPoint: .top, endPoint: .bottom)
-                .frame(height: safeBottom * 2 + 140)
+                // Nearly there by the time it reaches the top of the buttons, which is
+                // the point the answer is being made: everything from the arrows down
+                // has to read as behind them, and the fade above that is the run-up it
+                // needs to get there without showing a seam. Taller than the band it
+                // replaces for the same reason — the extra is all spent on the run-up.
+                .frame(height: safeBottom * 2 + 180)
                 // Hung below the list's own edge by the height of the home indicator's
                 // strip, which is the one bit of screen the list draws in but doesn't
                 // count as its own.
@@ -544,7 +663,13 @@ struct QuizView: View {
     private func loadAnswer() {
         let saved = onboarding.answers[question.id] ?? ""
         if let measure = question.measure {
-            measureValue = saved.isEmpty ? start(of: measure) : measure.value(from: saved)
+            let answered = saved.isEmpty ? start(of: measure) : measure.value(from: saved)
+            // Brought up to the floor rather than left under it. The ruler would clamp
+            // what it *draws* on its own, but the answer is read off this value and not
+            // off the picker — so a goal saved before the floor existed, or one left
+            // stranded by walking back and raising the project grade, would otherwise
+            // be recorded a rung or two below a ladder that no longer goes there.
+            measureValue = max(answered, floor(for: measure) ?? answered)
             return
         }
         var picks: [String] = []
@@ -568,14 +693,26 @@ struct QuizView: View {
     }
 
     /// Where a ruler comes up on a question nothing has been said to yet. Its own
-    /// starting point, except for the goal grade — which opens on whatever the grade
-    /// before it landed on, so every rung of goal is a rung somebody deliberately
-    /// dragged rather than one the tape was already sitting on.
+    /// starting point, except for the goal grade — which opens on the bottom of what
+    /// it is allowed to be, and the bottom of that is a rung above what they climb now.
     private func start(of measure: BodyMeasure) -> Double {
-        guard measure == .goalGrade, let current = onboarding.answers["grade"] else {
-            return measure.start
-        }
-        return BodyMeasure.grade.value(from: current)
+        floor(for: measure) ?? measure.start
+    }
+
+    /// How low a ruler is allowed to go on this run, given what has already been said.
+    /// Only the goal grade has a floor, and it is the rung *above* the grade they just
+    /// gave: the grade you are already on is not a target, and a ladder that offered it
+    /// would be a question whose easiest answer is no answer. Opening on the grade they
+    /// had given made "no change" the reply of everybody who taps straight through, and
+    /// the profile then closed the first run on V5 → V5 — the largest type in the whole
+    /// flow saying nothing, on the one screen the twenty before it were spent buying.
+    ///
+    /// Capped at the top of the scale, so somebody already on the last rung gets a
+    /// ladder of one rather than a floor above its own ceiling.
+    private func floor(for measure: BodyMeasure) -> Double? {
+        guard measure == .goalGrade, let current = onboarding.answers["grade"] else { return nil }
+        let now = BodyMeasure.grade.value(from: current)
+        return min(now + 1, measure.scale.range.upperBound)
     }
 
     /// Takes the rows off the screen and puts them back on the next pass, so the ones

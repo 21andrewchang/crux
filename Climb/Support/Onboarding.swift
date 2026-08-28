@@ -17,10 +17,13 @@ final class Onboarding {
     enum Phase: String {
         case quiz, loading, profile, paywall, done
 
-        /// Place in the first run overall, counting the four slides and the fifteen
+        /// Place in the first run overall, counting the four slides and the fourteen
         /// questions in front of it, so a breakdown of the funnel sorts in the order
         /// the screens are actually walked rather than alphabetically. The quiz holds
-        /// 5 through 19 — one per question — and these carry on from the end of it.
+        /// 5 through 18 — one per question — and these carry on from the end of it,
+        /// leaving 19 spare: the numbers only have to sort, so a question dropped out
+        /// of the quiz leaves a gap rather than renumbering every screen behind it and
+        /// breaking the funnel that was built on the old names.
         /// 23 is missing on purpose: the purchase sits there, and `Store` reports it,
         /// because what was bought is known there and not here.
         var stepIndex: Int {
@@ -159,6 +162,17 @@ final class Onboarding {
             saved["hang"] = "Bodyweight"
             defaults.set(saved, forKey: Self.answersKey)
         }
+        // A goal at or under the project grade is an answer the goal ladder no longer
+        // offers. One given before it had a floor is still in the store, though, and
+        // the profile would read it back as "V7 → V5" — so it is raised here, once, on
+        // the way in, rather than left for every screen that reads it to defend itself.
+        if let now = saved["grade"].map(BodyMeasure.grade.value(from:)),
+           let goal = saved["goalGrade"].map(BodyMeasure.goalGrade.value(from:)),
+           goal <= now {
+            let raised = min(now + 1, BodyMeasure.goalGrade.scale.range.upperBound)
+            saved["goalGrade"] = BodyMeasure.goalGrade.answer(metric: raised)
+            defaults.set(saved, forKey: Self.answersKey)
+        }
         answers = saved
         // Someone left standing on the paywall by an earlier build is let through to
         // the walkthrough rather than held on a screen that is no longer shown.
@@ -216,6 +230,39 @@ final class Onboarding {
         case .profile, .paywall: .done
         default: .done
         }
+    }
+
+    /// Back to the top of the flow with every answer kept.
+    ///
+    /// The difference from `reset` is the whole point of it: this is for watching the
+    /// first run on a phone that has already been through it, which is a thing worth
+    /// doing often and should never cost anything. The quiz comes up already answered —
+    /// tap through it as fast as you like — and the profile at the end is drawn from the
+    /// real numbers rather than from whatever got typed in to get there.
+    ///
+    /// The analytics identity is left alone too. `reset` starts a new one because a
+    /// test pass is standing in for a stranger; this is not a test pass, it is the same
+    /// person looking at their own screen again, and the funnel should not be told
+    /// otherwise.
+    func replay() {
+        startsFirstSession = false
+        phase = .quiz
+        quizIndex = 0
+        hasSeenIntro = false
+    }
+
+    /// Straight to the last screen of the first run, with every answer kept.
+    ///
+    /// The pledge is six seconds of screen at the end of a flow that takes a couple of
+    /// minutes to walk, and it is the part that gets looked at fifty times in a row. So
+    /// there is a way in that skips everything in front of it: the slideshow is marked
+    /// seen and the phase is put straight on the profile, which then draws itself from
+    /// the answers already on file. Paired with the profile's own replay button, this is
+    /// a launch and then as many passes as you like without touching the phone again.
+    func showProfile() {
+        startsFirstSession = false
+        hasSeenIntro = true
+        phase = .profile
     }
 
     /// Debug helper: back to the top of the flow. Where you are, and nothing you own —

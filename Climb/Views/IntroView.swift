@@ -826,7 +826,7 @@ private struct LogSlide: View {
                             .offset(x: open ? -26 : 0)
                     }
                 }
-                .frame(height: TagPillLabel.height)
+                .frame(height: EffortPill.height)
             }
 
             Spacer(minLength: 0)
@@ -850,12 +850,7 @@ private struct LogSlide: View {
     /// The rating, and then the run of details after it, each behind the mark that says
     /// what it is — the row's own way of writing a number down.
     private func pill(_ effort: Effort) -> some View {
-        Text(effort.label)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(effort.color)
-            .padding(.horizontal, 9)
-            .frame(height: TagPillLabel.height)
-            .background(effort.color.opacity(0.22), in: .capsule)
+        EffortPill(effort: effort)
     }
 
     private func meta(_ symbol: String, _ text: String,
@@ -930,28 +925,15 @@ private struct LogSlide: View {
     /// showing — the reason the bar has a clock on it at all is that the minutes between
     /// goes are part of the session, and a still of a stopped clock says the opposite.
     private var rest: some View {
-        HStack(spacing: 0) {
-            barGlyph("timer")
-                .frame(width: 48)
-            ZStack {
-                // The same sizing twin the real face carries: the longest label it can
-                // ever show, holding the capsule at one width so no digit moves it.
-                Text("10:00")
-                    .font(Self.faceFont)
-                    .hidden()
-                TimelineView(.periodic(from: .now, by: 0.5)) { context in
-                    Text(max(0, restEnds.timeIntervalSince(context.date)).clockString)
-                        .font(Self.faceFont)
-                }
-                .fixedSize()
+        RestFace {
+            TimelineView(.periodic(from: .now, by: 0.5)) { context in
+                Text(max(0, restEnds.timeIntervalSince(context.date)).clockString)
+                    .font(restDigitFont)
             }
-            .padding(.trailing, 14)
         }
         .frame(height: 48)
         .glassEffect(.regular, in: .capsule)
     }
-
-    private static let faceFont = Font.system(size: 19, weight: .semibold).monospacedDigit()
 
     // MARK: - Playing it
 
@@ -1293,7 +1275,16 @@ private struct GradeCurve: View {
         CGPoint(x: 0.92, y: 0.315), CGPoint(x: 1, y: 0.315),
     ]
 
-    private static let missTint = Effort.hard.color
+    /// The losing line's own colour, written down rather than borrowed.
+    ///
+    /// It used to be `Effort.hard.color`, from back when the effort scale had a red in
+    /// it. The scale then became a violet ramp, and the line went with it — leaving a
+    /// chart whose entire argument is the contrast between two lines drawing both of
+    /// them in the same family. Nothing about this line means "hard effort"; it means
+    /// the year you spent not writing anything down, and a value that means one thing
+    /// should not be taken from a scale that means another. System red, so it is the
+    /// red the phone is already using everywhere else for the same idea.
+    private static let missTint = Color.red
 
     /// Where the dot sits — short of the right edge, with the line carrying on past it
     /// to run off the page. The reference does this and it is worth copying: a line
