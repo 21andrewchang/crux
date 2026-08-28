@@ -586,7 +586,7 @@ struct AttemptBlockView: View {
         AttemptSnapshot(ordinal: ordinal,
                         duration: attempt.videoDuration,
                         notes: attempt.notes,
-                        thumbnail: attempt.thumbnailURL.flatMap { UIImage(contentsOfFile: $0.path) },
+                        thumbnail: VideoStore.thumbnail(for: attempt),
                         effort: attempt.effort)
     }
 }
@@ -730,6 +730,10 @@ struct FocusBlockView: View {
     /// `Liftable`, which is the only thing that touches it.
     @Binding var lifted: UUID?
     var onDelete: () -> Void
+    /// Left with nothing written in it — the same end as a delete and deliberately not
+    /// the same event. A delete is asked for; this is what walking away means, and the
+    /// page holds it until it has stopped moving. See `SessionBlockView.retire`.
+    var onAbandon: () -> Void
     /// Takes the focus back out of the climb it is filed under. `nil` when it is
     /// already loose on the page, which is what keeps the item off the menu.
     var onTakeOut: (() -> Void)?
@@ -839,9 +843,15 @@ struct FocusBlockView: View {
 
     /// An empty focus is not a focus. Backing out of one having typed nothing takes the
     /// card with it rather than leaving a blank target on the page.
+    ///
+    /// Handed over as an abandonment rather than a delete, because the usual way to
+    /// leave one is to scroll away from it: the keyboard goes down with the drag, this
+    /// runs, and a store write plus its save used to land on the main thread under a
+    /// finger that was still moving — a hitch you could feel for the length of the
+    /// scroll. The card is dead either way; the page decides when to write that down.
     private func commit() {
         let written = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
         block.text = written
-        if written.isEmpty { onDelete() }
+        if written.isEmpty { onAbandon() }
     }
 }

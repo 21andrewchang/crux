@@ -3,11 +3,11 @@ import UIKit
 
 /// What the search field turns the list into.
 ///
-/// Not a shorter list of sessions — the things themselves. A climb, then a clip, each
-/// said where it was written and each opening at exactly that place: a climb opens the
-/// page it is named on, a clip opens its attempt parked at the moment it marks.
-/// Sessions come last, because the field is far more often used to find something
-/// inside a note than to find a note.
+/// Not a shorter list of sessions — the things themselves. A climb, a go and how it
+/// felt, a clip, a focus, each said where it was written and each opening at exactly
+/// that place: a climb opens the page it is named on, a clip opens its attempt parked
+/// at the moment it marks. A session is not one of them; every row names the session it
+/// came from instead, which is the direction that question actually runs in.
 ///
 /// And drawn the way the note draws them. A climb here is the dot, the name and the
 /// goes under it — the same components the page is built from, on the same black, at
@@ -17,9 +17,6 @@ import UIKit
 struct SearchResultsView: View {
     let terms: SearchTerms
     let results: [SearchResult]
-    /// The kind being browsed, when the page was reached by tapping a suggestion
-    /// rather than by typing. Drawn as one row at the top that puts it back.
-    @Binding var scope: SearchResult.Kind?
 
     /// Where a tap is sending us. Held here rather than hung off a `NavigationLink`
     /// per row: a go's card has its own gestures — the two halves of it — and a link
@@ -42,11 +39,10 @@ struct SearchResultsView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if let scope { scopeBar(scope) }
                 ForEach(SearchResult.Kind.allCases, id: \.self) { kind in
                     let rows = results.filter { $0.kind == kind }
                     if !rows.isEmpty {
-                        header(kind.title)
+                        SearchSectionHeader(kind.title)
                         ForEach(rows) { result in
                             group(result)
                         }
@@ -64,47 +60,16 @@ struct SearchResultsView: View {
         }
     }
 
-    /// What is being looked through, and the way out of it. Only up when a suggestion
-    /// put it there — a query typed into the open field is looking through everything
-    /// and has nothing to say here.
-    private func scopeBar(_ kind: SearchResult.Kind) -> some View {
-        Button { scope = nil } label: {
-            HStack(spacing: 7) {
-                Image(systemName: kind.symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                Text(kind.title)
-                    .font(.subheadline.weight(.medium))
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color.dim)
-            }
-            .foregroundStyle(Color.paper)
-            .padding(.leading, 12)
-            .padding(.trailing, 10)
-            .frame(height: 32)
-            .background(Color.raise, in: .capsule)
-            .contentShape(.capsule)
-        }
-        .buttonStyle(.plain)
-        .padding(.top, 8)
-    }
-
-    private func header(_ title: String) -> some View {
-        Text(title)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(Color.dim)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 28)
-            .padding(.bottom, 4)
-    }
-
     @ViewBuilder
     private func group(_ result: SearchResult) -> some View {
         switch result.kind {
-        case .climb: climbGroup(result)
+        case .climb: climbGroup(result, marksName: true)
+        // The rating is the answer and the pill on the row is where it is written, so
+        // an effort is its go under the climb's name — the same shape as a climb with
+        // one attempt filed under it, because that is exactly what it is.
+        case .effort: climbGroup(result, marksName: false)
         case .clip: clipGroup(result)
         case .focus: focusGroup(result)
-        case .session: sessionRow(result)
         }
     }
 
@@ -118,14 +83,14 @@ struct SearchResultsView: View {
     /// The gaps are the page's own numbers rather than numbers chosen to look like
     /// them, so a climb read here and the same climb read in the note are the same
     /// object at the same size.
-    private func climbGroup(_ result: SearchResult) -> some View {
+    private func climbGroup(_ result: SearchResult, marksName: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 going = Destination(id: result.id, session: result.session,
                                     opening: SessionOpening(tab: result.tab,
                                                             reveal: result.climbName.map(NoteReveal.climb)))
             } label: {
-                heading(result, marksName: true)
+                heading(result, marksName: marksName)
             }
             .buttonStyle(.plain)
 
@@ -240,7 +205,7 @@ struct SearchResultsView: View {
             snapshot: AttemptSnapshot(ordinal: ordinal,
                                       duration: attempt.videoDuration,
                                       notes: attempt.notes,
-                                      thumbnail: attempt.thumbnailURL.flatMap { UIImage(contentsOfFile: $0.path) },
+                                      thumbnail: VideoStore.thumbnail(for: attempt),
                                       effort: attempt.effort),
             hasNotes: false,
             notesFolded: true,
@@ -287,38 +252,6 @@ struct SearchResultsView: View {
         .background(Color.focusYellow.opacity(0.10),
                     in: .rect(cornerRadius: AttemptRowView.cardRadius, style: .continuous))
     }
-
-    // MARK: A session, still to be redrawn
-
-    private func sessionRow(_ result: SearchResult) -> some View {
-        Button {
-            going = Destination(id: result.id, session: result.session, opening: result.opening)
-        } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Text(terms.marked(result.text))
-                        .font(.headline)
-                        .foregroundStyle(Color.paper)
-                        .lineLimit(1)
-                    Spacer(minLength: 6)
-                    if let trailing = result.trailing {
-                        Text(trailing)
-                            .font(.subheadline)
-                            .foregroundStyle(Color.dim)
-                    }
-                }
-                Text(result.context)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.dim)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 8)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-    }
-
 }
 
 extension SearchTerms {
@@ -340,6 +273,54 @@ extension SearchTerms {
             attributed[lower..<upper].backgroundColor = Color.searchMark
         }
         return attributed
+    }
+}
+
+extension SearchResult.Kind {
+    /// The colour this kind is drawn in — on the suggestions card, and in the field
+    /// once it is picked.
+    ///
+    /// Tape's red and blue rather than the analytical pair. These are labels for kinds
+    /// of thing, not verdicts, and `Readiness.low` means *back off* — spending it on
+    /// the word "Sessions" would be the accent's mistake made in red.
+    ///
+    /// The bubble and the target are both `focusYellow`, and that is not a slip. They
+    /// are the two marks Crux makes on your own writing — a clip you cut, a focus you
+    /// set — and they are the accent everywhere else in the app. Drawing either in a
+    /// tape colour here would make it a different mark from the one on the page. The
+    /// glyphs are what tell them apart, which is what glyphs are for.
+    var tint: Color {
+        switch self {
+        case .climb: Color(ClimbTint.Swatch.blue.color)
+        // The effort family's own violet — the colour the pill on every go is already
+        // drawn in, and a hue nothing analytical is ever allowed to take.
+        case .effort: Exertion.hard
+        case .clip, .focus: .focusYellow
+        }
+    }
+}
+
+/// What a run of results is called, and what the empty page calls its one card. One
+/// component so the two pages of search cannot label themselves differently: tapping
+/// the field and typing into it are the same place, and a heading that changed size
+/// between them would say they were not.
+struct SearchSectionHeader: View {
+    let title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            // Paper, not grey. A heading here is not a caption on the rows under it —
+            // it is the name of what you are looking at, and on a page that is nothing
+            // but results it is the only structure there is.
+            .foregroundStyle(Color.paper)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 28)
+            // A heading and the run it names read as one thing, and 4 had them touching
+            // — the word sat on the first row rather than over it.
+            .padding(.bottom, 12)
     }
 }
 
@@ -365,9 +346,8 @@ private extension SearchResult {
     var reveal: NoteReveal? {
         switch kind {
         case .climb: climbName.map(NoteReveal.climb)
-        case .clip: attemptID.map(NoteReveal.attempt)
+        case .clip, .effort: attemptID.map(NoteReveal.attempt)
         case .focus: words.map(NoteReveal.line)
-        case .session: nil
         }
     }
 }

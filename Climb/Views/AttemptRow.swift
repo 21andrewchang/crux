@@ -109,6 +109,9 @@ struct AttemptRowView: View {
 
     // MARK: State
 
+    /// How many clips were cut out of this go.
+    private var clipCount: Int { NoteTimestamp.clips(in: snapshot.notes).count }
+
     /// Whether the count is out: it is, unless the clips it counts are written out
     /// below, where a number saying how many of them there are is the same thing said
     /// twice.
@@ -127,7 +130,15 @@ struct AttemptRowView: View {
                 HStack(spacing: Self.detailGap) {
                     EffortPill(effort: snapshot.effort)
                     length
-                    count
+                    // Nothing written on this go, nothing said about it. The mark is
+                    // the accent and it means *you wrote something on this one* — drawn
+                    // beside a zero it says the opposite in the loudest colour the app
+                    // has, and a climb with nine goes under it said it nine times.
+                    //
+                    // Out of the layout rather than hidden in place: the count only
+                    // holds its slot open so that dropping into the clips below does
+                    // not move the row, and a go with no clips has nothing to drop.
+                    if clipCount > 0 { count }
                 }
                 .frame(height: EffortPill.height)
             }

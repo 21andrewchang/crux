@@ -33,6 +33,25 @@ final class Attempt {
     /// because it *is* the arrangement on the page.
     var block: NoteBlock?
 
+    /// The focus this go was taken under — the card on the page that said what you
+    /// were trying. Nil for a go taken with nothing standing, which is most of them.
+    ///
+    /// A pointer rather than only the words, so the card can count its goes and so
+    /// fixing a typo in it reaches everything taken under it. The inverse is
+    /// `NoteBlock.goes`, which is where the relationship is declared and where the
+    /// delete rule lives: `.nullify`. A focus deleted must never take a recording
+    /// with it.
+    var focusBlock: NoteBlock?
+
+    /// The focus as it read at the moment the go was recorded.
+    ///
+    /// The same words the card holds, written a second time on purpose. The pointer
+    /// is the truth while the card exists; this is what is left when it does not.
+    /// Deleting a focus is deleting a line of the note, not the record of what a go
+    /// was for — so the words stay here, on the attempt, where they cannot be undone
+    /// by tidying the page.
+    var focusText: String = ""
+
     /// The climb this go was on, by name, or nothing for a go recorded outside any
     /// heading. Read through the row rather than held on the attempt.
     var climbName: String? {

@@ -34,9 +34,18 @@ struct SearchTerms: Equatable {
         return 3
     }
 
-    /// Where each word landed, so a row can mark them. Overlaps are possible — two
-    /// words of the query can find the same stretch of text — and the marking is
-    /// idempotent, so nothing has to be done about that here.
+    /// Where each word landed, so a row can mark them — as few stretches as possible.
+    ///
+    /// Overlaps are possible: two words of the query can find the same piece of text.
+    /// So is the case that matters, which is two of them landing side by side — search
+    /// "blue 3" and "Blue 3" is found twice, once for each word, with the space between
+    /// them belonging to neither. Marked as found, that draws two bands with a hole
+    /// punched between them, and the name reads as two things.
+    ///
+    /// So anything touching is joined, and a run of whitespace counts as touching: the
+    /// gap the query typed is the gap in the name, and marking it is what makes the
+    /// mark a phrase instead of a pair of words. Anything else between them is a real
+    /// word — "blue" and "3" in "Blue tape 3" are two hits and stay two.
     func ranges(in text: String) -> [Range<String.Index>] {
         var found: [Range<String.Index>] = []
         for word in words {
@@ -47,48 +56,79 @@ struct SearchTerms: Equatable {
                 from = range.upperBound
             }
         }
-        return found
+        guard !found.isEmpty else { return [] }
+
+        found.sort { $0.lowerBound < $1.lowerBound }
+        var merged = [found[0]]
+        for range in found.dropFirst() {
+            let last = merged[merged.count - 1]
+            let joins = range.lowerBound <= last.upperBound
+                || text[last.upperBound..<range.lowerBound].allSatisfy(\.isWhitespace)
+            if joins {
+                merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else {
+                merged.append(range)
+            }
+        }
+        return merged
     }
 }
 
-/// One row of the results: a climb, a clip, or a session.
+/// One row of the results: a climb, a go and how it felt, a clip, or a focus.
 ///
 /// A result is a *place in a note*, not a note — which is the whole point of the
 /// field. It carries enough to open exactly there: the session, the page it is
 /// written on, and for a clip the attempt and the moment it starts at.
 ///
-/// Loose prose is not one of them. The page used to answer with a fourth kind — any
-/// line typed on it that was not a heading — which meant a query came back with the
-/// climbs it found, the clips it found, and then a column of stray sentences that were
-/// none of the things anybody searches for. Everything worth finding in this app is a
-/// problem, a go, or a note about a go.
+/// Loose prose is not one of them. The page used to answer with any line typed on it
+/// that was not a heading, which meant a query came back with the climbs it found, the
+/// clips it found, and then a column of stray sentences that were none of the things
+/// anybody searches for.
+///
+/// Neither is a session. A session was a result for as long as the field was a filter
+/// on the list of them, and it stopped making sense the moment the field started
+/// answering with the things inside a note: nobody looks a session up by its name.
+/// You know roughly when you climbed, and the list is already sorted by that — every
+/// result here says which session it came from, which is the direction that question
+/// actually runs in.
 struct SearchResult: Identifiable {
-    enum Kind: Int, CaseIterable, Hashable {
-        case climb, clip, focus, session
+    /// `Identifiable` because a kind rides in the search field as a token, and the
+    /// field needs to tell one from another.
+    enum Kind: Int, CaseIterable, Hashable, Identifiable {
+        case climb, clip, effort, focus
+
+        var id: Int { rawValue }
 
         /// What the section over these rows is called.
         var title: String {
             switch self {
             case .climb: "Climbs"
             case .clip: "Clips"
+            case .effort: "Efforts"
             case .focus: "Focuses"
-            case .session: "Sessions"
             }
         }
 
-        /// What the empty field offers to walk through, widest first: a session holds
-        /// climbs, a climb holds goes, a go holds clips — and a focus is what came out
-        /// of all of it. Clips are the long one and are on the card anyway; scrolling a
-        /// year of them is a real way to read back what you noticed.
-        static let browsable: [Kind] = [.session, .climb, .clip, .focus]
+        /// What the empty field offers to walk through, widest first: the problems,
+        /// how the goes on them felt, what you wrote on those goes, and what you told
+        /// yourself to try next. Clips are the long one and are on the card anyway;
+        /// scrolling a year of them is a real way to read back what you noticed.
+        static let browsable: [Kind] = [.climb, .effort, .clip, .focus]
 
         /// The mark beside it on the suggestions card.
         var symbol: String {
             switch self {
             case .climb: "circle.fill"
             case .clip: "bubble.left.fill"
+            // Four ascending bars, because effort is four steps and nothing else.
+            // The glyph is the scale rather than a picture of one — Easy, Med, Hard,
+            // Limit, drawn as themselves — where the gauge it replaced was an
+            // instrument face standing in for a reading it could not show.
+            //
+            // A flame would say heat and a bolt would say power, which is a spoke on
+            // the profile and a different claim about the same climb.
+            case .effort: "cellularbars"
             case .focus: "target"
-            case .session: "calendar"
             }
         }
     }
@@ -109,9 +149,6 @@ struct SearchResult: Identifiable {
     /// Said at the trailing edge of that name, in the slot the note gives the attempt
     /// count: which session this is, and when.
     let context: String
-    /// Drawn at the row's trailing edge — a clip's clock, a climb's attempt count,
-    /// a session's date.
-    let trailing: String?
     /// The climb a row is coloured by, when it has one.
     let climbName: String?
     /// The goes filed under a climb, in the order the note has them. A climb result is
@@ -162,8 +199,8 @@ enum SessionSearch {
 
         var climbs: [(rank: Int, result: SearchResult)] = []
         var clips: [SearchResult] = []
+        var efforts: [(rank: Int, result: SearchResult)] = []
         var focuses: [SearchResult] = []
-        var found: [SearchResult] = []
 
         // Sessions arrive newest first and are walked in that order, so every kind
         // comes out newest first without being sorted for it.
@@ -201,7 +238,6 @@ enum SessionSearch {
                     start: nil,
                     text: climb.name,
                     context: "\(session.displayTitle) · \(date)",
-                    trailing: nil,
                     climbName: climb.name,
                     attempts: goes)))
             }
@@ -230,9 +266,31 @@ enum SessionSearch {
                     start: hit.seconds,
                     text: heading ?? session.displayTitle,
                     context: heading == nil ? date : "\(session.displayTitle) · \(date)",
-                    trailing: nil,
                     climbName: heading,
                     attempts: [SearchResult.Go(id: attempt.id, ordinal: ordinal)]))
+            }
+
+            // Efforts: the goes you rated, found by what you rated them. Browsed with
+            // nothing typed they come back hardest first, which is the only order worth
+            // reading them in — a year of Easy goes is not a thing anybody looks for,
+            // and the Limit go is what you came back for.
+            for attempt in session.orderedAttempts
+            where attempt.deletedAt == nil && wanted(.effort) {
+                guard let effort = attempt.effort, hits(effort.searchNames) else { continue }
+                let placement = structure.placements[attempt.id]
+                let ordinal = placement?.ordinal ?? session.ordinal(of: attempt.id)
+                let heading = placement?.climbName
+                efforts.append((Effort.allCases.count - effort.rawValue, SearchResult(
+                    id: "effort-\(attempt.id)",
+                    kind: .effort,
+                    session: session,
+                    tab: placement?.tab,
+                    attemptID: attempt.id,
+                    start: nil,
+                    text: heading ?? session.displayTitle,
+                    context: heading == nil ? date : "\(session.displayTitle) · \(date)",
+                    climbName: heading,
+                    attempts: [SearchResult.Go(id: attempt.id, ordinal: ordinal)])))
             }
 
             // Focuses: what you told yourself to try next, written under the climb it
@@ -253,40 +311,24 @@ enum SessionSearch {
                     start: nil,
                     text: (climb?.isEmpty == false ? climb : nil) ?? session.displayTitle,
                     context: climb?.isEmpty == false ? "\(session.displayTitle) · \(date)" : date,
-                    trailing: nil,
                     climbName: climb?.isEmpty == false ? climb : nil,
                     words: words))
             }
-
-            // The session itself, found by its name. Last of the four on purpose: the
-            // field is for what is inside the notes far more often than for one of them.
-            if wanted(.session), hits(session.displayTitle) {
-                found.append(SearchResult(
-                    id: "session-\(session.id)",
-                    kind: .session,
-                    session: session,
-                    tab: nil,
-                    attemptID: nil,
-                    start: nil,
-                    text: session.displayTitle,
-                    context: session.previewText,
-                    trailing: date,
-                    climbName: nil))
-            }
         }
 
-        // Only the climbs are re-ordered, and only by how well the name fits: rows of
+        // Only the climbs and the efforts are re-ordered, and only by how well the name fits: rows of
         // equal rank keep the newest-first order they were found in.
-        let ranked = climbs.enumerated()
-            .sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }
-            .map(\.element.result)
+        func ranked(_ rows: [(rank: Int, result: SearchResult)]) -> [SearchResult] {
+            rows.enumerated()
+                .sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }
+                .map(\.element.result)
+        }
 
-        return Array(ranked.prefix(limit))
+        return Array(ranked(climbs).prefix(limit))
             + Array(clips.prefix(limit))
+            + Array(ranked(efforts).prefix(limit))
             + Array(focuses.prefix(limit))
-            + Array(found.prefix(limit))
     }
-
 }
 
 extension ClimbSession {

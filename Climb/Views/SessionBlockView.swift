@@ -63,6 +63,15 @@ struct SessionBlockView: View {
     /// the note — name and pills both — travels on this, so without it the header sits
     /// still and the page slides underneath it instead of moving with it.
     var onScroll: (CGFloat) -> Void = { _ in }
+    /// A place on this page that has been asked for by name — a climb, a go, a focus —
+    /// and what to call when it has been arrived at.
+    ///
+    /// Handed in only to the page it names. Search is the one caller: a result is not a
+    /// note, it is somewhere inside one, and opening it has to mean landing there. Until
+    /// this existed the note opened at the top and you did the finding a second time by
+    /// hand, which made every result that was not a go a signpost rather than an answer.
+    var reveal: NoteReveal?
+    var onRevealed: () -> Void = {}
 
     /// Folds live on the block now, so a climb you shut stays shut — across a scroll,
     /// a tab change, a relaunch. `NoteBlock.isFolded` was already there and already
@@ -91,6 +100,9 @@ struct SessionBlockView: View {
     @State private var namingHeading: UUID?
     @State private var draftName = ""
 
+    /// The row that has just been arrived at, lit for as long as it takes to see it.
+    @State private var flashing: UUID?
+
     /// What is in the air right now, if anything. Set the moment a row is lifted and
     /// read by the page's drop delegate, which is how the page knows whether the finger
     /// over it is carrying a climb — the thing that slots between rows — or a card,
@@ -101,6 +113,25 @@ struct SessionBlockView: View {
     /// Where what you are holding would land if you let go now. Nil whenever nothing is
     /// over the page, which is also what takes the line and the highlight back off it.
     @State private var landing: Landing?
+
+    /// Rows that have gone as far as the page is concerned, and are still in the store
+    /// until it is worth writing that down.
+    ///
+    /// The two halves of taking a row off the page cost wildly different amounts. Not
+    /// drawing it is a layout pass; deleting it is a store write and a save, which used
+    /// to land under a moving finger and wear the whole scroll. So they happen at
+    /// different times — the row stops being drawn the instant it is walked away from,
+    /// and the writing down waits for the page to stand still. Waiting for both is what
+    /// left a dead card sitting there for the length of a deceleration.
+    ///
+    /// Ids rather than blocks: what is held is the intention, and the block is looked up
+    /// again when it is acted on — by then it may have been typed into, taken back up,
+    /// or already off the page by some other route.
+    @State private var retiring: [UUID] = []
+
+    /// Whether the page is moving under its own steam or a finger's. Every scroll phase
+    /// but idle counts, an animated `scrollTo` included.
+    @State private var isScrolling = false
 
     /// Every drawn row's frame, in the column's own coordinates — what the drop is hit
     /// tested against, since a drop reports a point and nothing else.
@@ -150,7 +181,10 @@ struct SessionBlockView: View {
     }
     /// One id for the draft row whatever kind it is — which is what lets a folder turn
     /// into a climb without the caret, the scroll or the text going anywhere.
-    private static let draftID = UUID()
+    ///
+    /// Not private: the bar asks for the caret by id, through `focusToEdit`, and a draft
+    /// is one of the rows it can ask for.
+    static let draftID = UUID()
 
     private let foldHaptic = UIImpactFeedbackGenerator(style: .light)
 
@@ -222,23 +256,35 @@ struct SessionBlockView: View {
         }
     }
 
-    /// Every boundary a climb could slot into, top to bottom.
+    /// The block being held, if anything is.
+    private var liftedBlock: NoteBlock? { lifted.flatMap(block) }
+
+    /// Every boundary the thing in the air could slot into, top to bottom.
     ///
     /// Read off the drawn rows rather than off the tree, because a boundary you cannot
     /// see is not one you can drop on: a folded section's children are not on the page,
     /// and neither are the rows scrolled off the end of it.
     ///
+    /// What is being held decides how fine the boundaries are. A climb slots between
+    /// groups only — a climb cannot hold another climb, so the joins inside one are not
+    /// places it could go. A focus slots at *every* gap the page draws, including the
+    /// ones between two goes, because a focus is about the go it sits in front of and
+    /// putting it there is the whole point.
+    private var slots: [Slot] {
+        liftedBlock?.kind == .focus ? fineSlots : groupSlots
+    }
+
+    /// The joins between groups: a row on the page itself, or one filed straight under
+    /// a section.
+    ///
     /// "After X" and "before the next sibling" are the same boundary, so only the
     /// *before* of each group-level row is listed — every join is covered exactly once,
     /// which is what stops two slots a pixel apart from fighting over the finger. The
     /// one boundary with no row after it is the end of the page, added last.
-    private var slots: [Slot] {
+    private var groupSlots: [Slot] {
         var out: [Slot] = []
         var previous: [UUID?: UUID] = [:]
         for (index, block) in rows.enumerated() {
-            // Group level: a row on the page itself, or one filed straight under a
-            // section. A climb's own children are not boundaries — nothing slots
-            // between two goes, because a climb cannot hold another climb.
             guard block.parent == nil || block.parent?.kind == .folder,
                   let frame = rowFrames[block.id] else { continue }
             let parent = block.parent?.id
@@ -262,6 +308,45 @@ struct SessionBlockView: View {
                             movesNothing: after != nil && after == lifted))
         }
         return out
+    }
+
+    /// Every gap on the page, each one meaning the place directly under the row above
+    /// it — which is how a focus finds its way in front of one particular go.
+    ///
+    /// Depth comes from the row above, not the row below. Under an open heading means
+    /// the first thing inside it; under anything else means beside it. That is one
+    /// meaning per gap and no two slots on the same pixel, and it makes the gap at the
+    /// end of a climb's goes read as "last thing on this climb" rather than as "loose
+    /// on the page between two climbs" — which is the one everybody aims at. Getting a
+    /// focus back out to the page is `Take out of climb` on its menu, which is a thing
+    /// you mean rather than a millimetre you have to hit.
+    private var fineSlots: [Slot] {
+        var out: [Slot] = []
+        for (index, block) in rows.enumerated() {
+            guard let frame = rowFrames[block.id] else { continue }
+            let above = index > 0 ? rows[index - 1] : nil
+            let place = place(under: above)
+            out.append(Slot(y: frame.minY - gap(after: above, before: block) / 2,
+                            parent: place.parent,
+                            after: place.after,
+                            movesNothing: block.id == lifted || above?.id == lifted))
+        }
+        if let last = rows.last, let frame = rowFrames[last.id] {
+            let place = place(under: last)
+            out.append(Slot(y: frame.maxY + gap(after: last.kind, before: .focus) / 2,
+                            parent: place.parent,
+                            after: place.after,
+                            movesNothing: last.id == lifted))
+        }
+        return out
+    }
+
+    /// The place directly under a drawn row: the head of it when it is an open heading,
+    /// the sibling slot beside it otherwise. Nil row means the head of the page.
+    private func place(under row: NoteBlock?) -> (parent: UUID?, after: UUID?) {
+        guard let row else { return (nil, nil) }
+        if row.groups, !row.isFolded { return (row.id, nil) }
+        return (row.parent?.id, row.id)
     }
 
     /// The climb whose group a point falls in: the last row that starts at or above it,
@@ -290,10 +375,11 @@ struct SessionBlockView: View {
         case .climb:
             return nearestSlot(to: point.y).map(Landing.slot)
         case .focus:
-            // Over a climb it joins it; over open page it becomes a row of the page at
-            // whatever boundary is nearest — the same slot a climb would take, which is
-            // also how a focus gets back out of a climb.
-            if let climb = climbGroup(at: point.y) { return .join(climb.id) }
+            // The line, everywhere — never the highlight a go gets. A focus is not
+            // joining a climb, it is taking a place in the column: in front of the go
+            // it is about, at the end of the climb you are on, or loose on the page.
+            // Lighting a whole climb said "this climb's", which is the thing it stopped
+            // meaning when a focus became about one go.
             return nearestSlot(to: point.y).map(Landing.slot)
         case .attempt:
             // A go is always some climb's. Held over anything else it has nowhere to
@@ -375,6 +461,101 @@ struct SessionBlockView: View {
         return true
     }
 
+    // MARK: Arriving somewhere
+
+    /// Open whatever the asked-for row is inside, put it in the readable strip, and
+    /// light it long enough to be seen.
+    ///
+    /// The unfolding is not animated and the scroll is. A fold opening is the page
+    /// changing height under a scroll that is trying to land on a moving target, and
+    /// what you get is the row overshot and dragged back; done flat, the page is the
+    /// shape it will be before anything travels. The scroll waits a turn of the run
+    /// loop for that layout to exist.
+    private func land(_ reveal: NoteReveal, with proxy: ScrollViewProxy) {
+        guard let target = block(for: reveal) else {
+            DispatchQueue.main.async { onRevealed() }
+            return
+        }
+        open(target)
+        DispatchQueue.main.async {
+            withAnimation(.smooth(duration: 0.4)) {
+                proxy.scrollTo(target.id, anchor: revealAnchor)
+            }
+            flash(target.id)
+            onRevealed()
+        }
+    }
+
+    /// The row a reveal names, on this page and nowhere else.
+    ///
+    /// A climb is found by its name because that is all a climb is — the heading and
+    /// the rows filed under it — and a name is what a result carries. Case and accents
+    /// are ignored for the same reason search ignores them: the note was written in a
+    /// hurry and the query was typed in one.
+    private func block(for reveal: NoteReveal) -> NoteBlock? {
+        let here = session.blockList.filter { !$0.isDeleted && $0.tab == tab }
+        switch reveal {
+        case .climb(let name):
+            return here.first {
+                $0.kind == .climb
+                    && $0.text.compare(name, options: [.caseInsensitive, .diacriticInsensitive])
+                        == .orderedSame
+            }
+        case .attempt(let id):
+            return here.first { $0.kind == .attempt && $0.attempt?.id == id }
+        case .line(let text):
+            return here.first {
+                ($0.kind == .focus || $0.kind == .prose)
+                    && $0.text.trimmingCharacters(in: .whitespaces) == text
+            }
+        }
+    }
+
+    /// Everything the row is inside, opened — and the row itself when it is a climb.
+    ///
+    /// A folded block's children are never built, so a go inside a shut climb is not a
+    /// row that is hidden, it is a row that does not exist and cannot be scrolled to.
+    /// And a climb arrived at shut is its own name and nothing else, which is not what
+    /// was asked for: you searched for the problem, so the problem is what opens.
+    private func open(_ block: NoteBlock) {
+        var node = block.parent
+        while let current = node {
+            current.isFolded = false
+            node = current.parent
+        }
+        if block.kind == .climb { block.isFolded = false }
+    }
+
+    /// Where an arrived-at row sits: near the top of the readable strip rather than at
+    /// `caretSeat`. A caret has a note under it you want to see; a thing you were
+    /// looking for has whatever it contains under it, and the room belongs down there.
+    private var revealAnchor: UnitPoint {
+        guard pageHeight > 0 else { return .top }
+        return UnitPoint(x: 0.5, y: (topInset + visibleHeight * 0.16) / pageHeight)
+    }
+
+    /// The row lights, holds, and goes out.
+    ///
+    /// The same grey the page lifts a drop target with, and deliberately not the search
+    /// mark: the band in the results says *these are the words you typed*, and nothing
+    /// here is a word you typed — this is the page saying *this row is the one*. It is
+    /// the same thing the note already says when a finger is over a row it could join.
+    private func flash(_ id: UUID) {
+        withAnimation(.easeOut(duration: 0.22)) { flashing = id }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+            guard flashing == id else { return }
+            withAnimation(.easeInOut(duration: 0.45)) { flashing = nil }
+        }
+    }
+
+    @ViewBuilder
+    private func revealFlash(_ block: NoteBlock) -> some View {
+        RoundedRectangle(cornerRadius: AttemptRowView.cardRadius, style: .continuous)
+            .fill(Color.white.opacity(flashing == block.id ? 0.10 : 0))
+            .padding(.vertical, -6)
+            .padding(.horizontal, -8)
+    }
+
     private func toggleFold(_ block: NoteBlock) {
         guard !dismissNaming() else { return }
         foldHaptic.impactOccurred()
@@ -416,7 +597,7 @@ struct SessionBlockView: View {
         func walk(_ blocks: [NoteBlock]) {
             // Deleted blocks are still in their parent's `children` until the save
             // lands, and a row built out of one traps the moment it reads anything.
-            for block in blocks where !block.isDeleted {
+            for block in blocks where !block.isDeleted && !retiring.contains(block.id) {
                 out.append(block)
                 guard !block.isFolded else { continue }
                 walk(block.orderedChildren)
@@ -505,8 +686,9 @@ struct SessionBlockView: View {
                         emptySpace(gap(after: previous, before: block))
                         row(block, previous: previous)
                             .background { frameReader(block) }
+                            .background { revealFlash(block) }
                     }
-                    if let kind = draftKind {
+                    if let kind = draftKind, !retiring.contains(Self.draftID) {
                         emptySpace(gap(after: rows.last?.kind, before: kind))
                         draftRow(kind).id(Self.draftID)
                     }
@@ -538,8 +720,20 @@ struct SessionBlockView: View {
             // thing. This page had two ad-hoc handlers instead, one per draft, so a
             // focus and a rename — which take the caret without either flag moving —
             // scrolled to nothing at all.
+            // Somewhere on this page was asked for. Once, on the way in: `initial`
+            // fires as the page is built, which is when a note opened from a result
+            // should already know where it is going.
+            .onChange(of: reveal, initial: true) { _, wanted in
+                guard let wanted else { return }
+                land(wanted, with: proxy)
+            }
             .onChange(of: namingHeading) { _, id in
                 guard let id else { return }
+                // Taken back up while it was waiting to be written off — tapped, or
+                // brought back down to the end of the page by pressing the button again.
+                // The row was still in the store the whole time, so it simply draws
+                // again; only the intention to delete it is dropped.
+                retiring.removeAll { $0 == id }
                 // Next turn, not a timed beat: the room under the page has just grown to
                 // the keyboard's height and the scroll should leave with that, not after
                 // it. The row does not have to be built yet — it is in the tree, which is
@@ -572,6 +766,20 @@ struct SessionBlockView: View {
             geometry.contentOffset.y + geometry.contentInsets.top
         } action: { _, distance in
             onScroll(distance)
+        }
+        // The page coming to rest is when whatever was walked away from is written off.
+        .onScrollPhaseChange { _, phase in
+            isScrolling = phase.isScrolling
+            guard !phase.isScrolling else { return }
+            for id in retiring { drop(id) }
+            retiring = []
+        }
+        // Leaving the note with something still queued. Nothing is on screen to be
+        // disturbed by it, and a blank card left in the store outlives the scroll it
+        // was waiting on.
+        .onDisappear {
+            for id in retiring { drop(id) }
+            retiring = []
         }
         // The draft opening and closing. A kind *changing* is deliberately not this:
         // the row keeps its name and its caret while it decides what it is going to be.
@@ -662,9 +870,17 @@ struct SessionBlockView: View {
                          kind: kind,
                          focus: $namingHeading,
                          id: Self.draftID,
+                         // Tapping away is the same answer as backing out: an unnamed
+                         // draft never becomes anything. Deferred like an abandoned
+                         // focus, and for the same reason — the row usually goes because
+                         // the page is being scrolled, and the page has better things to
+                         // do with that frame.
                          onCommit: { named in
+                             guard !named.isEmpty else {
+                                 retire(Self.draftID)
+                                 return
+                             }
                              draftKind = nil
-                             guard !named.isEmpty else { return }
                              onCreateDraft(kind, named)
                          },
                          // Backspace with nothing typed. The row goes, and there is
@@ -672,7 +888,51 @@ struct SessionBlockView: View {
                          onCancel: { draftKind = nil })
     }
 
-    /// Puts the caret in a focus the moment one is added.
+    /// A row walked away from empty, taken off the page — but never while the page is
+    /// moving.
+    ///
+    /// Leaving a blank focus deletes it, and the usual way to leave one is to scroll:
+    /// the keyboard goes down with the drag and the card commits nothing, so a SwiftData
+    /// delete and its save landed on the main thread under a finger that was still
+    /// moving. The scroll wore it for its whole length. The row is dead either way —
+    /// what waits is the writing down of it, until the page is standing still and has a
+    /// whole frame to spend on it. Nothing is queued if the page is already at rest.
+    private func retire(_ id: UUID) {
+        guard isScrolling else {
+            drop(id)
+            return
+        }
+        // Off the page now — this is only a layout pass — and out of the store when the
+        // scroll has finished.
+        guard !retiring.contains(id) else { return }
+        retiring.append(id)
+    }
+
+    /// Writing a queued abandonment down, having asked again whether it still holds.
+    ///
+    /// It often does not: a card taken back up while it was waiting — tapped, or brought
+    /// back down to the end of the page by pressing Focus again — is not a card that was
+    /// walked away from, and neither is one that has since been typed into. Both are
+    /// reachable in the seconds a scroll takes to settle, so both are checked here
+    /// rather than trusted from when the queue was written.
+    private func drop(_ id: UUID) {
+        guard namingHeading != id else { return }
+        if id == Self.draftID {
+            guard draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            draftKind = nil
+        } else if let block = session.blockList.first(where: { $0.id == id && !$0.isDeleted }),
+                  block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            onDeleteBlock(block)
+        }
+    }
+
+    /// Puts the caret in a row the bar has just asked for — a focus, or the draft
+    /// heading, which asks by `draftID`.
+    ///
+    /// A draft asks through here rather than off `draftKind` changing, because pressing
+    /// New Climb with a New Climb draft already lying on the page changes nothing about
+    /// the kind and everything about where the caret should be. A value set to what it
+    /// already holds says nothing; this is the ask itself, cleared once it is answered.
     private func openNewFocus() {
         guard let id = focusToEdit else { return }
         focusToEdit = nil
@@ -739,7 +999,10 @@ struct SessionBlockView: View {
             FocusBlockView(block: block,
                            focus: $namingHeading,
                            lifted: $lifted,
+                           // Asked for — from the menu, or by backspacing an empty one —
+                           // so it happens now. Only walking away is deferred.
                            onDelete: { onDeleteBlock(block) },
+                           onAbandon: { retire(block.id) },
                            // Only offered on a focus that is inside something. Loose on
                            // the page there is nothing to come out of.
                            onTakeOut: block.parent?.kind == .climb

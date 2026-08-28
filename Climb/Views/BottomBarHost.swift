@@ -38,3 +38,26 @@ extension View {
             .environment(barModel)
     }
 }
+
+/// Relays the system's own "a search is going on" flag out of the searched content.
+///
+/// A search is not the keyboard. The field stays expanded, holding its query and its
+/// clear button, after the keyboard has been slid away — and it ends only when Cancel
+/// is pressed. Hanging the search page off the focus instead made sliding the keyboard
+/// down close the page while the field it belonged to stayed open, which left the bar
+/// saying one thing and the screen another.
+///
+/// Zero-sized and deaf to touches: it draws nothing and exists to read one value in a
+/// place where that value is published.
+struct SearchSessionReader: View {
+    let onChange: (Bool) -> Void
+
+    @Environment(\.isSearching) private var isSearching
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .onChange(of: isSearching, initial: true) { _, presented in onChange(presented) }
+    }
+}

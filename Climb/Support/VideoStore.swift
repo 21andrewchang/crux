@@ -85,8 +85,32 @@ enum VideoStore {
     }
 
     static func delete(_ attempt: Attempt) {
+        if let name = attempt.thumbnailFilename { thumbnails.removeObject(forKey: name as NSString) }
         for url in [attempt.videoURL, attempt.thumbnailURL].compactMap({ $0 }) {
             try? FileManager.default.removeItem(at: url)
         }
     }
+
+    /// The poster frame for a go, read off disk once and kept.
+    ///
+    /// Every card that draws one asks for it from inside its own body, and a body runs
+    /// far more often than a file changes — so `UIImage(contentsOfFile:)` there meant a
+    /// read and a JPEG decode on the main thread every time a row was rebuilt, which is
+    /// every row the page passes on its way to somewhere. Decoded eagerly rather than
+    /// lazily for the same reason: `UIImage` otherwise defers the work to the first
+    /// draw, which puts it back on the frame it was taken off.
+    ///
+    /// An `NSCache` rather than a dictionary because these are images and the system is
+    /// allowed to want the memory back — a dropped one costs a re-read, not a wrong row.
+    static func thumbnail(for attempt: Attempt) -> UIImage? {
+        guard let name = attempt.thumbnailFilename else { return nil }
+        let key = name as NSString
+        if let cached = thumbnails.object(forKey: key) { return cached }
+        guard let image = UIImage(contentsOfFile: directory.appendingPathComponent(name).path)?
+            .preparingForDisplay() else { return nil }
+        thumbnails.setObject(image, forKey: key)
+        return image
+    }
+
+    private static let thumbnails = NSCache<NSString, UIImage>()
 }

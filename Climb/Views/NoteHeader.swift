@@ -6,6 +6,16 @@ import SwiftUI
 @Observable
 final class HeaderScroll {
     var travel: CGFloat = 0
+
+    /// Where each page was left, so turning back to one travels to its own position
+    /// rather than cutting to it.
+    ///
+    /// Deliberately unobserved. This is written on every frame of every scroll and read
+    /// once, at a page turn — as view state it redrew the whole note sixty times a
+    /// second to answer a question nobody was asking yet: four pages rebuilt, the block
+    /// tree walked, every card's poster frame read off disk again. That is what made
+    /// scrolling to a new focus stutter.
+    @ObservationIgnored var parked: [NoteTab: CGFloat] = [:]
 }
 
 /// The parts of a note that belong to the session rather than to any one page: the

@@ -16,9 +16,26 @@ struct SessionListView: View {
     /// does — before a word is typed — because that is the whole point of it being a
     /// page: tapping the field takes you somewhere, and somewhere arrives at once.
     @FocusState private var searchFocused: Bool
-    /// The kind a tapped suggestion is walking through, cleared by its own chip and by
-    /// leaving the field.
-    @State private var scope: SearchResult.Kind?
+    /// The system's own "the search field is presented" flag, relayed out of the
+    /// content by `SearchSessionReader`. This — not the focus — is what a search
+    /// *session* is: the field stays expanded with its clear button after the keyboard
+    /// is slid away, and the page has to stay with it. It ends when Cancel is pressed,
+    /// which is the only signal that says so.
+    @State private var searchPresented = false
+    /// Whether that flag has ever been seen to be true. `\.isSearching` does not reach
+    /// every host, and a page that hid itself on a value that is permanently false
+    /// would never open at all — so it is only allowed to close the page once it has
+    /// been observed working.
+    @State private var trustsPresented = false
+    /// The kind a tapped suggestion is walking through, carried in the search field
+    /// itself as a token: it says what is being looked through in the one place that
+    /// should say it, and backspace takes it off — select on the first press, gone on
+    /// the second, which is the field's own behaviour and not something we implement.
+    ///
+    /// A list because that is the shape the field takes, never more than one long.
+    @State private var tokens: [SearchResult.Kind] = []
+
+    private var scope: SearchResult.Kind? { tokens.first }
     /// The global bottom bar's state; the bar itself floats over the whole
     /// navigation stack below, so it never re-enters or resets across pushes.
     @State private var barModel = BottomBarModel()
@@ -55,7 +72,10 @@ struct SessionListView: View {
 
     /// Whether the search page is what is on screen — the field has the keyboard, or
     /// something has been typed into it, or a suggestion is being walked through.
-    private var isSearchPageUp: Bool { searchFocused || isSearching || scope != nil }
+    private var isSearchPageUp: Bool {
+        if trustsPresented { return searchPresented }
+        return searchFocused || isSearching || !tokens.isEmpty
+    }
 
     /// Weeks run Monday to Sunday whatever the locale says, because that is how the
     /// list is read here: the week is the training block, and it starts on Monday.
@@ -86,7 +106,15 @@ struct SessionListView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
+            // The reader is a real child of the searched content rather than a
+            // background hung off it: `\.isSearching` is published to the content, and
+            // a background attached to the same view is not reliably that.
+            ZStack {
+                SearchSessionReader { presented in
+                    searchPresented = presented
+                    if presented { trustsPresented = true }
+                }
+                Group {
                 // The goal card is pinned whatever else the list has in it, so an empty
                 // list is still a list — with the emptiness said inside it, under the
                 // card, rather than in place of the whole page. A search that finds
@@ -94,20 +122,21 @@ struct SessionListView: View {
                 if isSearchPageUp {
                     // Nothing typed and nothing picked: the page offers the three
                     // things there are to walk through rather than an empty list.
-                    if !isSearching, scope == nil {
-                        SearchSuggestionsView(scope: $scope)
+                    if !isSearching, tokens.isEmpty {
+                        SearchSuggestionsView(tokens: $tokens)
                     } else {
                         let results = results
                         if results.isEmpty {
                             noResultsState
                         } else {
-                            SearchResultsView(terms: terms, results: results, scope: $scope)
+                            SearchResultsView(terms: terms, results: results)
                         }
                     }
                 } else if ownSessions.isEmpty {
                     emptyState
                 } else {
                     list
+                }
                 }
             }
             .onAppear { isAtRoot = true }
@@ -118,7 +147,18 @@ struct SessionListView: View {
             // is start the thing it was bought for.
             .task { startFirstSessionIfNeeded() }
             .navigationTitle("Sessions")
-            .searchable(text: $searchText, prompt: "Search")
+            .searchable(text: $searchText, tokens: $tokens, prompt: Text("Search")) { kind in
+                Label(kind.title, systemImage: kind.symbol)
+            }
+            // The token takes the colour of the thing it stands for. The field draws a
+            // token as its tint at full strength on a wash of the same colour, which is
+            // exactly the pair we want and is why this is a tint rather than anything
+            // set on the label — the label is ours to build, the chip behind it is not.
+            //
+            // It carries the caret and the Cancel button with it, and that is the good
+            // part: while you are walking through the climbs, the field is the climbs'
+            // colour. Nil with nothing picked, which puts the field back to standard.
+            .tint(scope?.tint)
             // The system's own `\.isSearching` never reached us — it is published to
             // the searchable content, and a background hung off the same view is not
             // reliably that. The focus binding is the field itself and is never wrong.
@@ -127,7 +167,8 @@ struct SessionListView: View {
                 // The timer capsule floats over this page from outside the stack, and
                 // the active field runs under it — it stands down while the field is up.
                 barModel.searchFieldFocused = up
-                if !up { scope = nil }
+                if !up { tokens = [] }
+                if !up { searchPresented = false }
             }
             // PostHog: track when a search query is submitted
             .onChange(of: isSearching) { _, nowSearching in
@@ -137,7 +178,8 @@ struct SessionListView: View {
             }
             .onDisappear {
                 barModel.searchFieldFocused = false
-                scope = nil
+                searchPresented = false
+                tokens = []
             }
             .toolbar {
                 // The profile opposite compose: the two things this page offers that

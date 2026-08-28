@@ -33,6 +33,11 @@ enum Effort: Int, CaseIterable, Identifiable {
         }
     }
 
+    /// What the search field can call it. The pill says "Med" and everybody types
+    /// "medium", so the rating answers to both — a query has to find the word you would
+    /// use for it, not the word there was room for on a 64pt row.
+    var searchNames: String { self == .medium ? "Med Medium" : label }
+
     /// The same colour for the inline row, which is drawn in UIKit.
     var uiColor: UIColor { UIColor(color) }
 

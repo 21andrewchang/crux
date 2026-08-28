@@ -19,8 +19,9 @@ struct CapturedAttempt {
 struct AttemptFlowView: View {
     let attemptID: UUID
     let ordinal: Int
-    /// What this go is for — the focus written under the climb it belongs to. Empty
-    /// when nothing has been set.
+    /// What the go about to be recorded is for — the focus standing when the camera
+    /// was opened. The camera screen only: past the shutter the go has its own copy,
+    /// and this has already moved on. See the review branch.
     var focus: String = ""
     /// The climb the attempt will belong to; nil when it lands outside any climb.
     var climbName: String? = nil
@@ -73,7 +74,12 @@ struct AttemptFlowView: View {
                         attempt: attempt,
                         ordinal: ordinal,
                         climbName: climbName,
-                        focus: focus,
+                        // The go's own words, not this view's. Saving the attempt
+                        // spends the focus it was taken under, so `focus` — which is
+                        // whatever is standing *now* — recomputes to the one before it,
+                        // or to nothing: the page showed the right focus while
+                        // recording and the wrong one a second later.
+                        focus: attempt.focusText,
                         autoplays: true,
                         stopwatch: stopwatch,
                         actions: AttemptActions(

@@ -12,8 +12,10 @@ import SwiftUI
 /// problems in them, the clips written on the goes, and what you told yourself to try
 /// next.
 struct SearchSuggestionsView: View {
-    /// The kind being browsed, written here when a row is tapped.
-    @Binding var scope: SearchResult.Kind?
+    /// What the field is filtered by. A tapped row goes in here and the field draws it
+    /// as a token — which is what makes the choice undoable with the key your thumb is
+    /// already on, and visible in the one place that says what is being searched.
+    @Binding var tokens: [SearchResult.Kind]
 
     var body: some View {
         ScrollView {
@@ -22,15 +24,17 @@ struct SearchSuggestionsView: View {
                 // arrives under the list's bar and leaves again, and a title that
                 // animated in and out of the bar with it would be the same slide the
                 // whole change is here to stop.
-                Text("Suggested")
-                    .font(.largeTitle.weight(.bold))
-                    .foregroundStyle(Color.paper)
-                    .padding(.bottom, 14)
+                //
+                // And set as "Climbs" is, not as a large title. It names a run of rows
+                // the same way every heading in search does, and the moment you type,
+                // this heading is replaced by one of those — at a different size it
+                // would read as the page changing rather than as the list under one
+                // heading being swapped for the lists under others.
+                SearchSectionHeader("Suggested")
 
                 card
             }
             .padding(.horizontal, 16)
-            .padding(.top, 8)
             .padding(.bottom, 140)
         }
         .scrollDismissesKeyboard(.interactively)
@@ -42,7 +46,9 @@ struct SearchSuggestionsView: View {
     private var card: some View {
         VStack(spacing: 0) {
             ForEach(Array(SearchResult.Kind.browsable.enumerated()), id: \.element) { index, kind in
-                Button { scope = kind } label: { row(kind) }
+                // Set, never appended: these are the kinds of thing there are, and
+                // "climbs and focuses" is not a narrower question than either.
+                Button { tokens = [kind] } label: { row(kind) }
                     .buttonStyle(.plain)
                 if index < SearchResult.Kind.browsable.count - 1 {
                     Rectangle()
@@ -60,33 +66,11 @@ struct SearchSuggestionsView: View {
     /// Where the words start, and so where a divider does.
     private static let glyphColumn: CGFloat = 56
 
-    /// One colour each, and this is the one card in the app where four of them side by
-    /// side is right: nothing else is on the screen, they are not competing to be looked
-    /// at, and the colour is doing the only job colour ever does here — telling the
-    /// kinds apart at a glance so a row is read as a shape rather than as a word.
-    ///
-    /// Tape's red and blue rather than the analytical pair. These are labels for kinds
-    /// of thing, not verdicts, and `Readiness.low` means *back off* — spending it on
-    /// the word "Sessions" would be the accent's mistake made in red.
-    ///
-    /// The bubble and the target are both `focusYellow`, and that is not a slip. They
-    /// are the two marks Crux makes on your own writing — a clip you cut, a focus you
-    /// set — and they are the accent everywhere else in the app. Drawing either one in
-    /// a tape colour here would make it a different mark from the one on the page. The
-    /// glyphs are what tell them apart, which is what glyphs are for.
-    private func tint(_ kind: SearchResult.Kind) -> Color {
-        switch kind {
-        case .session: Color(ClimbTint.Swatch.red.color)
-        case .climb: Color(ClimbTint.Swatch.blue.color)
-        case .clip, .focus: .focusYellow
-        }
-    }
-
     private func row(_ kind: SearchResult.Kind) -> some View {
         HStack(spacing: 0) {
             Image(systemName: kind.symbol)
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(tint(kind))
+                .foregroundStyle(kind.tint)
                 .frame(width: Self.glyphColumn)
 
             Text(kind.title)

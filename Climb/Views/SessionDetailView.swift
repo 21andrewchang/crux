@@ -20,6 +20,10 @@ struct SessionDetailView: View {
     /// own undo stack, and the bar's buttons act on whichever is open.
     /// The page on screen. Turned by the pills above or by swiping the page itself.
     @State private var tab: NoteTab
+    /// The place inside the note this was opened at, until the page it is on has landed
+    /// there. Cleared the moment it has, so nothing goes looking for it twice — coming
+    /// back to a note you have scrolled since should leave it where you left it.
+    @State private var pendingReveal: NoteReveal?
     /// Which page holds the keyboard, if any. A page turn hands focus from one editor
     /// to the next, so this is the pair of them rather than a single flag.
     @State private var focusedTab: NoteTab?
@@ -35,10 +39,6 @@ struct SessionDetailView: View {
     @State private var headerScroll = HeaderScroll()
     /// How far the structured page is scrolled. Held here because that page is not an
     /// editor and has no controller to be asked on the way back to it.
-    /// How far each structured page is scrolled. Was a single `mainScroll`, from when
-    /// there was only one such page; the warm-up is one now too, and the head of the
-    /// note has to travel back to whichever it is.
-    @State private var blockScroll: [NoteTab: CGFloat] = [:]
     /// The line the head of the note rests on the bottom edge of — where every page
     /// starts its text. A position on the screen rather than a height, so the page and
     /// the header are measuring their top off the same thing and cannot come apart.
@@ -114,6 +114,7 @@ struct SessionDetailView: View {
         // Arrived at from search, the note opens on the page the thing found is
         // written on rather than where a session would start.
         _tab = State(initialValue: opening?.tab ?? Self.openingTab(for: session))
+        _pendingReveal = State(initialValue: opening?.reveal)
     }
 
     /// Where the note opens. The walkthrough owns the main page; a finished session
@@ -169,6 +170,17 @@ struct SessionDetailView: View {
             session.blockList.removeAll { $0.id == block.id }
         }
         modelContext.delete(block)
+    }
+
+    /// Takes a block out of whichever list holds it, without deleting it — the first
+    /// half of a move. The caller puts it back somewhere; until it does, the block is
+    /// in the store and on no page.
+    private func detach(_ block: NoteBlock) {
+        if let parent = block.parent {
+            parent.childList.removeAll { $0.id == block.id }
+        } else {
+            session.blockList.removeAll { $0.id == block.id }
+        }
     }
 
     /// The handle for the page on screen — what the bar's buttons and the attempt
@@ -380,6 +392,10 @@ struct SessionDetailView: View {
                     // Every go on the structured page belongs to a climb, so the page
                     // is headed by it and the go's number reads underneath.
                     climbName: climbName(forAttempt: id),
+                    // What this go was for, in its own words. The card it came from
+                    // may have been reworded or deleted since; the go keeps what stood
+                    // when it was taken.
+                    focus: attempt.focusText,
                     startAt: openedAttemptStart,
                     stopwatch: stopwatch,
                     // Both do exactly what deleting the row in the note does — the
@@ -414,7 +430,7 @@ struct SessionDetailView: View {
     private func pageScrolled(_ distance: CGFloat, from page: NoteTab) {
         // Kept whether or not this page is the current one: it is what the head travels
         // to when the page is turned back to, and by then nothing is reporting.
-        if page.usesBlocks { blockScroll[page] = max(0, distance) }
+        if page.usesBlocks { headerScroll.parked[page] = max(0, distance) }
         guard page == tab else { return }
         headerScroll.travel = max(0, distance)
     }
@@ -520,14 +536,19 @@ struct SessionDetailView: View {
                 },
                 focusToEdit: draftFocus(on: page),
                 keyboardHeight: keyboardHeight,
-                onScroll: { pageScrolled($0, from: page) }
+                onScroll: { pageScrolled($0, from: page) },
+                // Only the page it names. The pager builds all four, and a reveal
+                // handed to every one of them would be answered by whichever happened
+                // to be built first.
+                reveal: page == tab ? pendingReveal : nil,
+                onRevealed: { pendingReveal = nil }
             )
             // What the bar over the keyboard does, for whichever field on this page is
             // being typed into.
             .environment(\.noteBarActions, NoteBarActions(
                 stopwatch: stopwatch,
-                onAddClimb: { draftKind = .climb },
-                onAddSection: { draftKind = .folder },
+                onAddClimb: { askForDraft(.climb) },
+                onAddSection: { askForDraft(.folder) },
                 onStartAttempt: startAttempt,
                 onAddFocus: addFocusBlock))
         } else {
@@ -608,7 +629,7 @@ struct SessionDetailView: View {
         // keyboard swap.
         ToolbarItemGroup(placement: .bottomBar) {
             Button {
-                draftKind = .folder
+                askForDraft(.folder)
             } label: {
                 Label { Text("New Folder") } icon: {
                     // A folder, not "AA": a section is a group of climbs, and the old
@@ -624,7 +645,7 @@ struct SessionDetailView: View {
             // testing rather than `disabled`, which the system dims a second time
             // on top of ours and would leave this bar darker than the clone.
             Button {
-                draftKind = .climb
+                askForDraft(.climb)
             } label: {
                 Label { Text("New Climb") } icon: {
                     // A circle, not a plus: it is the mark a climb wears on the page,
@@ -876,30 +897,90 @@ struct SessionDetailView: View {
 
     /// Writes a focus onto the page — what you are trying on the next go.
     ///
-    /// It lands at the end of the page, beside the climbs rather than inside one. It
-    /// used to be filed under the last climb written, on the reasoning that a focus
-    /// reads as belonging to the problem you are on — which meant a focus could never
-    /// simply *be* on the page. Written any time after a climb it became that climb's:
-    /// it folded away with it, and its goes inherited it, whether or not you meant the
-    /// two to have anything to do with each other.
+    /// It lands at the end of the last climb on the page, which is the climb you are
+    /// on and the one the next go will be filed under. A focus is about that go, so it
+    /// goes where that go is going. With no climb written yet it lands at the end of
+    /// the page instead, where it stands for the session until there is a problem to
+    /// pin it to. Dragging it puts it anywhere else — in front of one particular go,
+    /// or back out onto the page.
     ///
-    /// So the page is sequential. A focus goes where you put it, and dropping it onto
-    /// a climb is what makes it that climb's — see `moveFocus`.
+    /// It has been filed three ways now. Under the last climb, which was right but
+    /// arrived as inheritance — every later go took it too. Then at the top level,
+    /// which fixed the disappearing card and put it beside the climb rather than on it.
+    /// The climb again, now that a focus is spent by one go: the placement was never
+    /// the problem, the standing-forever part was.
+    ///
+    /// Whatever it lands in is opened. A card filed into something folded is a button
+    /// that does nothing you can see, which is how the note came to be collecting blank
+    /// targets inside a fold: nothing appeared, so you pressed again.
+    /// Asks the open page for a draft heading of this kind, with the caret in it.
+    ///
+    /// Two asks, not one. A draft that has been scrolled away from stays on the page
+    /// unnamed, so pressing the same button again means "put me back in it" — and
+    /// setting `draftKind` to the kind it already holds tells the page nothing. The
+    /// caret is asked for separately, by the draft's own id.
+    private func askForDraft(_ kind: NoteBlock.Kind) {
+        draftKind = kind
+        focusToEdit = SessionBlockView.draftID
+    }
+
     private func addFocusBlock() {
         // A draft open when this is pressed is the same change of mind New Folder and
         // New Climb already handle between themselves: you meant a focus, not that. The
         // draft has nothing written behind it, so it simply goes — leaving it would put
         // an empty heading on the page beside the card you actually asked for.
         draftKind = nil
-        // The open section, the same one a new climb lands in — a section is the group
-        // you are writing inside, and a focus written there belongs to the page under
-        // that heading. A climb is not: a climb is a thing on the page beside it.
-        let parent = openSection
-        let block = NoteBlock(kind: .focus, tab: blockTab, order: endOrder(under: parent))
-        modelContext.insert(block)
-        if let parent { block.parent = parent } else { block.session = session }
+        // One empty focus at a time. A card with nothing written in it is not a focus
+        // yet, so a second press means "where did the last one go", not "give me
+        // another": the one already made comes down to where this one would go and
+        // takes the caret. Any others left blank go with it — they draw a target and
+        // stand for nothing, and the only way to have collected them was the bug above.
+        let blanks = focusBlocks(on: blockTab).filter { !written($0) }
+        for stray in blanks.dropLast() { remove(stray) }
+
+        let block: NoteBlock
+        if let reused = blanks.last {
+            detach(reused)
+            block = reused
+        } else {
+            block = NoteBlock(kind: .focus, tab: blockTab)
+            modelContext.insert(block)
+        }
+        let parent = lastClimbBlock
+        // Ordered while it is out of the tree, so the end of the group is measured
+        // against everything except the card being put there.
+        block.order = endOrder(under: parent)
+        block.tab = blockTab
+        block.parent = parent
+        // A child reaches the session through its parent; only a root holds it itself.
+        block.session = parent == nil ? session : nil
+        reveal(parent)
         saveChanges()
         focusToEdit = block.id
+    }
+
+    /// Opens everything a block is filed inside, so a card put there is on the page
+    /// rather than behind a fold.
+    private func reveal(_ block: NoteBlock?) {
+        var above = block
+        while let current = above {
+            current.isFolded = false
+            above = current.parent
+        }
+    }
+
+    /// Every focus on a page, in the order the page draws them — wherever they sit,
+    /// loose or filed under a climb.
+    private func focusBlocks(on tab: NoteTab) -> [NoteBlock] {
+        var found: [NoteBlock] = []
+        func walk(_ blocks: [NoteBlock]) {
+            for block in blocks where !block.isDeleted {
+                if block.kind == .focus { found.append(block) }
+                walk(block.orderedChildren)
+            }
+        }
+        walk(rootBlocks.filter { $0.tab == tab })
+        return found
     }
 
     /// Puts a block somewhere else on the page.
@@ -967,37 +1048,29 @@ struct SessionDetailView: View {
         saveChanges()
     }
 
-    /// What the go about to be recorded is for.
+    /// The focus the go about to be recorded will be taken under, or nil for a go
+    /// taken with nothing standing.
     ///
-    /// The focus filed under the climb it will belong to, newest first — a climb you
-    /// come back to later in the session keeps whatever you last decided about it. With
-    /// nothing there, the last focus left loose on the page, which stands for the
-    /// session rather than for one problem and is what a go on a fresh climb inherits.
-    private var focusForNextAttempt: String {
+    /// A focus covers one go. The one that counts is the last one written that no go
+    /// has been taken under yet — under the climb being recorded first, since a focus
+    /// filed under a climb is about that problem, then whatever is loose on the page,
+    /// which stands for the session rather than for one climb.
+    ///
+    /// It used to be "the last focus written, forever": every go after it inherited it,
+    /// so one line at the top of a session quietly claimed twenty recordings. A focus
+    /// is a decision about the next go, not a heading the rest of the day sits under.
+    private var pendingFocus: NoteBlock? {
         let climb = pendingClimbBlock ?? lastClimbBlock
-        if let own = climb?.orderedChildren.last(where: { $0.kind == .focus && written($0) })?.text {
-            return own
-        }
-        return looseFocus
+        // Read in the order the page draws, so "last" means furthest down it. Two
+        // blocks in different groups number themselves independently — a climb's first
+        // child and the page's first row are both zero — so `order` cannot tell.
+        let waiting = focusBlocks(on: blockTab).filter { written($0) && !$0.isSpent }
+        if let climb, let own = waiting.last(where: { $0.parent?.id == climb.id }) { return own }
+        return waiting.last { $0.parent?.kind != .climb }
     }
 
-    /// The last focus not filed under any climb. Read in the order the page draws —
-    /// "last" is the one furthest down it, which the old comparison on `order` could
-    /// not tell, since two blocks in different groups number themselves independently
-    /// and a climb's first child and the page's first row are both zero.
-    private var looseFocus: String {
-        var found: String?
-        func walk(_ blocks: [NoteBlock]) {
-            for block in blocks where !block.isDeleted {
-                if block.kind == .focus, block.parent?.kind != .climb, written(block) {
-                    found = block.text
-                }
-                walk(block.orderedChildren)
-            }
-        }
-        walk(rootBlocks.filter { $0.tab == blockTab })
-        return found ?? ""
-    }
+    /// The same focus as the words the camera page shows across its top.
+    private var focusForNextAttempt: String { pendingFocus?.text ?? "" }
 
     /// Whether anything was actually written in a block. An empty focus deletes itself
     /// on the way out, but one still open with the caret in it is on the page.
@@ -1017,7 +1090,7 @@ struct SessionDetailView: View {
     /// the type-checker's budget that one more argument on the attempt sheet tipped it
     /// into "unable to type-check in reasonable time".
     private func scrollPosition(of page: NoteTab) -> CGFloat {
-        page.usesBlocks ? (blockScroll[page] ?? 0)
+        page.usesBlocks ? (headerScroll.parked[page] ?? 0)
                         : 0
     }
 
@@ -1110,8 +1183,19 @@ struct SessionDetailView: View {
             row.parent = climbBlock
             climbBlock.childList.append(row)
             modelContext.insert(row)
-            pendingClimbBlock = nil
         }
+
+        // What this go was for, taken now and never recomputed. Read before the
+        // pending climb is let go of, since a focus filed under that climb is the one
+        // that counts. The card is spent by this: the next go is a new decision.
+        //
+        // Both halves written together — the card, and the words as they read at this
+        // moment. See `Attempt.focusText` for why the words are worth storing twice.
+        if let focus = pendingFocus {
+            attempt.focusBlock = focus
+            attempt.focusText = focus.text
+        }
+        pendingClimbBlock = nil
 
         // Inserting rebuilds the rows, which also refreshes the heading's now-stale
         // "7 attempts · 3 sessions" line and renumbers the group.

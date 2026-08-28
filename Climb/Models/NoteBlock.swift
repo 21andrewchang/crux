@@ -69,6 +69,33 @@ final class NoteBlock {
     @Relationship(inverse: \Attempt.block)
     var attempt: Attempt?
 
+    /// The goes taken under this focus, for a `.focus`. Empty on every other kind.
+    ///
+    /// `.nullify`, and this is the one delete rule on the model that is not a matter
+    /// of taste: cascade here would mean deleting a line of the note deletes the
+    /// recordings taken under it, and a recording cannot be made again. A focus
+    /// deleted leaves its goes exactly where they are — they keep `focusText`, which
+    /// is why the words are written onto the attempt as well as pointed at.
+    ///
+    /// Optional for CloudKit's sake, like every other to-many here.
+    @Relationship(deleteRule: .nullify, inverse: \Attempt.focusBlock)
+    var goes: [Attempt]? = []
+
+    /// The goes, as a list rather than as a maybe.
+    var goList: [Attempt] {
+        get { goes ?? [] }
+        set { goes = newValue }
+    }
+
+    /// Whether a go has already been taken under this focus.
+    ///
+    /// A focus covers one go — the next one — and is spent once that go exists. It is
+    /// not a heading that everything after it belongs to: you decide a thing, you try
+    /// it, and the next go is a new decision even when it is the same words. A go
+    /// deleted or retaken hands the focus back, since the go it was spent on is no
+    /// longer in the note.
+    var isSpent: Bool { goList.contains { $0.deletedAt == nil } }
+
     init(kind: Kind, tab: NoteTab = .main, order: Int = 0, text: String = "") {
         self.id = UUID()
         self.kindRaw = kind.rawValue
