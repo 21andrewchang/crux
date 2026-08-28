@@ -47,7 +47,7 @@ struct SessionReviewView: View {
     /// Everything still in the note. A deleted row keeps its record and its video, so
     /// counting the relationship raw would keep counting attempts that were taken back.
     private var attempts: [Attempt] {
-        session.attempts.filter { $0.deletedAt == nil }
+        session.attemptList.filter { $0.deletedAt == nil }
     }
 
     private var climbCount: Int { session.climbNames.count }
@@ -93,13 +93,13 @@ struct SessionReviewView: View {
     /// make an ordinary day look like a personal best.
     private var pastSessions: [ClimbSession] {
         allSessions.filter { other in
-            other.id != session.id && other.id != Tutorial.id && other.id != Goals.id
-                && other.attempts.contains { $0.deletedAt == nil }
+            other.id != session.id
+                && other.attemptList.contains { $0.deletedAt == nil }
         }
     }
 
     private static func liveAttempts(of session: ClimbSession) -> [Attempt] {
-        session.attempts.filter { $0.deletedAt == nil }
+        session.attemptList.filter { $0.deletedAt == nil }
     }
 
     /// One session's average rest, by the same rule this page uses for today's.
@@ -347,10 +347,10 @@ struct SessionReviewView: View {
             ForEach(Effort.allCases) { level in
                 effortRow(level.label, tint: level.color, value: count(of: level))
             }
-            // Only when there are some. An "Unrated 0" row on every session is a
+            // Only when there are some. A "None 0" row on every session is a
             // reproach for nothing, and rating is optional on purpose.
             if unratedCount > 0 {
-                effortRow("Unrated", tint: Color.paper.opacity(0.3), value: unratedCount)
+                effortRow("None", tint: Color.paper.opacity(0.3), value: unratedCount)
             }
         }
     }

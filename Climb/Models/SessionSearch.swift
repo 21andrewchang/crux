@@ -182,7 +182,7 @@ enum SessionSearch {
             // already a result of its own, and a section heading is the name of a
             // stretch of note rather than something written in it.
             for tab in NoteTab.allCases {
-                for line in session.text(for: tab).components(separatedBy: "\n") {
+                for line in session.documentLines(for: tab) {
                     guard !line.hasPrefix(NoteDocument.headingMarker) else { continue }
                     let trimmed = line
                         .replacingOccurrences(of: NoteDocument.sectionMarker, with: "")
@@ -280,7 +280,7 @@ extension ClimbSession {
             var current: Int?
             var ordinal = 0
 
-            for line in text(for: tab).components(separatedBy: "\n") {
+            for line in documentLines(for: tab) {
                 let markers = line.components(separatedBy: NoteDocument.attachmentMarker).count - 1
                 let isClimb = line.hasPrefix(NoteDocument.headingMarker)
                 let isSection = line.hasPrefix(NoteDocument.sectionMarker)
@@ -327,4 +327,21 @@ extension ClimbSession {
         }
         return (groups, placements)
     }
+}
+
+/// A place in the note that can be asked for by name — what a search result opens at.
+///
+/// A result is not a note, it is somewhere inside one, and three kinds of somewhere
+/// cover all of them: the climb it names, the attempt a clip was written on, or the
+/// line the words are on.
+///
+/// Nothing acts on it yet. It lived in `NoteEditor`, which could scroll a text view to
+/// an arbitrary line; the block pages have no equivalent, so a result still opens the
+/// right note on the right page and lands at the top of it. Carrying the value is what
+/// makes finishing the job a matter of scrolling to a block rather than of working out
+/// what to scroll to.
+enum NoteReveal: Equatable {
+    case climb(String)
+    case attempt(UUID)
+    case line(String)
 }

@@ -112,7 +112,7 @@ final class BottomBarModel {
     /// Mirrored from the session page so the timer panel can sit on the
     /// capsule in either bar position.
     var isEditing = false
-    /// Mirrored from the session page's `TutorialGuide`: the capsule is rendered
+    /// Mirrored from the session page: the capsule is rendered
     /// globally, above the navigation stack, so this is how the note being walked
     /// through tells it to sit dark. Cleared as that page leaves.
     var isRestLocked = false
@@ -595,9 +595,6 @@ struct StopwatchFace: View {
 
 struct EditingToolbar: View {
     var stopwatch: StopwatchModel
-    /// While the tutorial's walkthrough is running the bar holds back every button it
-    /// has not asked for yet, so the one thing to press is the only thing there.
-    var guide: TutorialGuide
     var onAddClimb: () -> Void
     var onAddSection: () -> Void
     var onStartAttempt: () -> Void
@@ -616,22 +613,16 @@ struct EditingToolbar: View {
                             .frame(width: barSlotWidth("folder.fill"), height: 48)
                             .contentShape(.rect)
                     }
-                    .opacity(guide.isSectionUnlocked ? 1 : TutorialGuide.lockedOpacity)
-                    .allowsHitTesting(guide.isSectionUnlocked)
                     Button(action: onAddClimb) {
                         barGlyph("circle.fill")
                             .frame(width: barSlotWidth("circle.fill"), height: 48)
                             .contentShape(.rect)
                     }
-                    .opacity(guide.isClimbUnlocked ? 1 : TutorialGuide.lockedOpacity)
-                    .allowsHitTesting(guide.isClimbUnlocked)
                     Button(action: onStartAttempt) {
                         barGlyph("video.fill")
                             .frame(width: barSlotWidth("video.fill"), height: 48)
                             .contentShape(.rect)
                     }
-                    .opacity(guide.isAttemptUnlocked ? 1 : TutorialGuide.lockedOpacity)
-                    .allowsHitTesting(guide.isAttemptUnlocked)
                     // Last, past the camera — the same order the system bar puts them
                     // in. The two bars swap places over a keyboard, so an item missing
                     // from one or sitting in a different slot is a button that moves
@@ -641,12 +632,9 @@ struct EditingToolbar: View {
                             .frame(width: barSlotWidth("target"), height: 48)
                             .contentShape(.rect)
                     }
-                    .opacity(guide.isAttemptUnlocked ? 1 : TutorialGuide.lockedOpacity)
-                    .allowsHitTesting(guide.isAttemptUnlocked)
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .capsule)
-                .animation(.smooth(duration: 0.35), value: guide.step)
 
                 Spacer()
 
@@ -659,7 +647,7 @@ struct EditingToolbar: View {
     }
 
     private var stopwatchCapsule: some View {
-        TimerCapsule(stopwatch: stopwatch, isLocked: !guide.isRestUnlocked)
+        TimerCapsule(stopwatch: stopwatch)
     }
 }
 
@@ -692,11 +680,6 @@ struct TimerCapsule: View {
             StopwatchFace(stopwatch: stopwatch)
                 .frame(height: 48)
                 .contentShape(.rect)
-                // Inside the glass, exactly like the pill's glyphs: the bar's other
-                // buttons dim their mark on top of a capsule that stays at full
-                // strength, so dimming this capsule's glass along with its face read
-                // as a different amount of dark.
-                .opacity(isLocked ? TutorialGuide.lockedOpacity : 1)
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .capsule)

@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// First-run flow: a quiz, then a hard paywall, then the interactive tutorial note.
+/// First-run flow: the slideshow, a quiz, the profile it builds, and into the app.
 ///
 /// The wall goes before the walkthrough rather than after it, which is the order the
 /// two screens are actually worth something in: the quiz is what builds any reason to
@@ -15,7 +15,7 @@ import Observation
 @Observable
 final class Onboarding {
     enum Phase: String {
-        case quiz, loading, profile, paywall, tutorial, done
+        case quiz, loading, profile, paywall, done
 
         /// Place in the first run overall, counting the four slides and the fifteen
         /// questions in front of it, so a breakdown of the funnel sorts in the order
@@ -32,7 +32,6 @@ final class Onboarding {
             // the profile screen and there is no way past it but to buy, so this phase
             // is only ever reached by a subscription that has since lapsed.
             case .paywall: 90
-            case .tutorial: 23
             // Not a screen — `.done` only means the profile is behind them, which is
             // true whether they bought or declined. It reports nothing.
             case .done: 0
@@ -46,7 +45,6 @@ final class Onboarding {
             case .loading: "Building your profile"
             case .profile: "Your profile & paywall"
             case .paywall: "Paywall (returning)"
-            case .tutorial: "Walkthrough"
             case .done: ""
             }
         }
@@ -54,11 +52,6 @@ final class Onboarding {
 
     static let shared = Onboarding()
 
-    /// Whether the walkthrough is in the flow at all. Off, the paywall is the last
-    /// screen of onboarding and paying opens the app itself. The tutorial, its seeded
-    /// note and the host that puts it on screen are all still here and still work —
-    /// this only decides whether the flow goes through them.
-    static let showsTutorial = false
 
     /// Whether the flow ends on the paywall at all. Off, the walkthrough hands
     /// straight over to the app — the screen and everything behind it (`Store`,
@@ -151,11 +144,6 @@ final class Onboarding {
     /// relaunch a week later should open on the list like every other launch.
     var startsFirstSession = false
 
-    /// Whether the walkthrough's note has everything in it. Not a phase change of its
-    /// own — leaving the tutorial is always a tap — this only decides whether that tap
-    /// says Skip or Done. Follows the note in both directions, so emptying it puts the
-    /// word back to Skip.
-    var tutorialComplete = false
 
     private init() {
         let defaults = UserDefaults.standard
@@ -174,9 +162,7 @@ final class Onboarding {
         answers = saved
         // Someone left standing on the paywall by an earlier build is let through to
         // the walkthrough rather than held on a screen that is no longer shown.
-        if !Self.showsPaywall, phase == .paywall { phase = Self.showsTutorial ? .tutorial : .done }
-        // Likewise for anyone left standing in the walkthrough by an earlier build.
-        if !Self.showsTutorial, phase == .tutorial { phase = .done }
+        if !Self.showsPaywall, phase == .paywall { phase = .done }
         if Self.skipsOnboarding {
             let saved = phase
             phase = .done
@@ -202,18 +188,9 @@ final class Onboarding {
     /// session, and to anybody whose subscription isn't current.
     func finishProfile() { handOff(from: .profile) }
 
-    /// Back out of the walkthrough into the quiz — onto its last question. The index is
-    /// left where the quiz ended for exactly this: back is one step back, not a return
-    /// to the beginning. It skips back over the paywall, which is behind them for good
-    /// once it has been answered.
-    func backToQuiz() { phase = .quiz }
 
-    /// Leaving the walkthrough — Skip and Done are the same door, one taken early, and
-    /// both open on the app itself. This is the end of the flow now.
-    func leaveTutorial() { phase = .done }
 
-    /// Paid, and into the walkthrough — or, with the walkthrough out of the flow,
-    /// straight into the app, which is what was just bought.
+    /// Paid, and into the app.
     func finishPaywall() { handOff(from: .paywall) }
 
     /// Out of the last screen of the flow into whatever follows it. When what follows

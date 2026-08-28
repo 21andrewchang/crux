@@ -53,7 +53,7 @@ struct SearchResultsView: View {
     private func nameRow(_ result: SearchResult) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                if let name = result.climbName {
+                if result.climbName != nil {
                     Circle()
                         .fill(Color.paper.opacity(NoteDocument.headerTintAlpha))
                         .frame(width: 7, height: 7)

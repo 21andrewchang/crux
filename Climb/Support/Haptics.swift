@@ -55,3 +55,16 @@ extension Haptics {
     }
 }
 
+extension Haptics {
+    /// Kept warm like the others: the card is turned on a flick, and a generator woken
+    /// on the flick itself lands late or not at all.
+    private static let soft = UIImpactFeedbackGenerator(style: .soft)
+
+    /// The profile card turning over. The softest tap there is, and not all of it —
+    /// the card is a small object settling in the hand, not a step being completed,
+    /// and even a light impact was reading as a click.
+    static func cardTurned() {
+        soft.impactOccurred(intensity: 0.55)
+        soft.prepare()
+    }
+}

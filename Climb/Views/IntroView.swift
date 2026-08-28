@@ -636,7 +636,7 @@ private struct LogSlide: View {
     private static let cardFill = Color(white: 0.06)
     private static let cardRadius: CGFloat = 14
     private static let cardPadding = AttemptRowView.cardPadding
-    private static let rowHeight = AttemptAttachment.rowHeight
+    private static let rowHeight = AttemptRowView.rowHeight
     /// The video is squared off the name and the rating beside it: one line of 16-point
     /// semibold, the 6-point gap under it, and the tag's own height.
     private static let thumbSide: CGFloat = 46
@@ -753,9 +753,9 @@ private struct LogSlide: View {
         HStack(spacing: 0) {
             Circle()
                 .fill(Color(uiColor: .systemBlue).opacity(NoteDocument.headerTintAlpha))
-                .frame(width: ClimbHeaderLayoutFragment.dotSide,
-                       height: ClimbHeaderLayoutFragment.dotSide)
-                .padding(.leading, ClimbHeaderLayoutFragment.dotLead)
+                .frame(width: ClimbDot.side,
+                       height: ClimbDot.side)
+                .padding(.leading, ClimbDot.lead)
                 .padding(.trailing, 6)
 
             Text("Blue V8")

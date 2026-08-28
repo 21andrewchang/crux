@@ -23,13 +23,30 @@ final class Attempt {
 
     var session: ClimbSession?
 
+    /// The row in the note that stands for this go — the other half of
+    /// `NoteBlock.attempt`, which CloudKit requires and which is also the only way back
+    /// from a go to where it sits in the document.
+    ///
+    /// This is what replaced the old `Attempt.climb`. A climb is a heading and the
+    /// attempts under it are filed by position, so the climb is not a second thing to
+    /// store and keep in step — it is read from the row's parent, which cannot drift
+    /// because it *is* the arrangement on the page.
+    var block: NoteBlock?
+
+    /// The climb this go was on, by name, or nothing for a go recorded outside any
+    /// heading. Read through the row rather than held on the attempt.
+    var climbName: String? {
+        let owner = block?.parent
+        guard owner?.kind == .climb else { return nil }
+        let name = owner?.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (name?.isEmpty ?? true) ? nil : name
+    }
+
     /// Stamped when the row was deleted from its note. The record and its video stay —
     /// a recording is the one thing here you cannot make again — but nothing links to
     /// it any more, so it counts towards nothing and shows up nowhere.
     var deletedAt: Date?
 
-    /// Set when the attempt was recorded under a climb heading in the note.
-    var climb: Climb?
 
     init(id: UUID = UUID(), createdAt: Date = Date()) {
         self.id = id

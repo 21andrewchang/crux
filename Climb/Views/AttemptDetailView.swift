@@ -40,7 +40,9 @@ struct AttemptDetailView: View {
     @State private var isConfirmingRetake = false
     @State private var isConfirmingDelete = false
 
-    private var heading: String? { climbName ?? attempt.climb?.name }
+    /// The climb this go was on, as the note's own heading says it. There is no second
+    /// place to ask any more — a climb is the row it is filed under.
+    private var heading: String? { climbName }
     private var fresh: Bool { actions?.isFreshTake ?? false }
 
     var body: some View {

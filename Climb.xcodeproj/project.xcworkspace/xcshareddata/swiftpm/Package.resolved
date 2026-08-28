@@ -1,15 +1,6 @@
 {
-  "originHash" : "a2a005425a54381b01f2340ea15b95f46d104d5a1ee0bca2f199b48089b372db",
+  "originHash" : "47cbe4ef2adc7155b834c1fb5ae451e260f9ef6ba19f0658c4fcafd3565fad48",
   "pins" : [
-    {
-      "identity" : "opencv-spm",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/yeatse/opencv-spm.git",
-      "state" : {
-        "revision" : "151a5374946aa867ff3892e0d69fd85e1ecdaf2e",
-        "version" : "4.13.0"
-      }
-    },
     {
       "identity" : "posthog-ios",
       "kind" : "remoteSourceControl",

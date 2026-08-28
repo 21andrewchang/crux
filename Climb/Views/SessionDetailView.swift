@@ -16,13 +16,8 @@ struct SessionDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
 
-    /// Only consulted for notes saved before climbs became plain text: an old stored
-    /// climb's marker resolves to its name and comes back as an inline bubble.
-    @Query private var climbs: [Climb]
-
     /// One handle per page — each tab is its own editor, with its own cursor and its
     /// own undo stack, and the bar's buttons act on whichever is open.
-    @State private var controllers = NoteTab.allCases.map { _ in NoteEditorController() }
     /// The page on screen. Turned by the pills above or by swiping the page itself.
     @State private var tab: NoteTab
     /// Which page holds the keyboard, if any. A page turn hands focus from one editor
@@ -40,7 +35,10 @@ struct SessionDetailView: View {
     @State private var headerScroll = HeaderScroll()
     /// How far the structured page is scrolled. Held here because that page is not an
     /// editor and has no controller to be asked on the way back to it.
-    @State private var mainScroll: CGFloat = 0
+    /// How far each structured page is scrolled. Was a single `mainScroll`, from when
+    /// there was only one such page; the warm-up is one now too, and the head of the
+    /// note has to travel back to whichever it is.
+    @State private var blockScroll: [NoteTab: CGFloat] = [:]
     /// The line the head of the note rests on the bottom edge of — where every page
     /// starts its text. A position on the screen rather than a height, so the page and
     /// the header are measuring their top off the same thing and cannot come apart.
@@ -57,12 +55,11 @@ struct SessionDetailView: View {
     /// session instead of only at the end of it.
     @State private var pendingClimbBlock: NoteBlock?
     /// The climb whose page is open over the structured note.
-    /// Whether the page is showing the row a section is named in. No block exists
-    /// while this is up.
-    @State private var isAddingSection = false
-    /// Adding a climb: a draft row on the page with a field in it. Nothing is written
-    /// while this is up — an unnamed draft never becomes a block.
-    @State private var isAddingClimb = false
+    /// What the page is showing a draft row for, if anything — a section, a climb, or
+    /// nothing. Nothing is written while it is up: an unnamed draft never becomes a
+    /// block. One value rather than a flag each, so pressing the other button turns the
+    /// row you are typing into rather than opening a second one beside it.
+    @State private var draftKind: NoteBlock.Kind?
     /// A focus just written, handed to the page so its card opens with the caret in it.
     @State private var focusToEdit: UUID?
     /// A climb named in that sheet and headed for the camera. The block is made when
@@ -85,9 +82,6 @@ struct SessionDetailView: View {
     /// Tracked off the keyboard notifications to tell rises from dismissals.
     @State private var keyboardHeight: CGFloat = 0
     @State private var isConfirmingDelete = false
-    @State private var isConfirmingRowDelete = false
-    /// Camera tapped while the rest countdown is still running.
-    @State private var doomedRowCount = 0
     /// Attempts whose rows have been removed but whose deletion is still undoable.
     @State private var detached: [DetachedAttempt] = []
     /// Where in the note this open should land — set when the note was opened from a
@@ -97,9 +91,6 @@ struct SessionDetailView: View {
     /// attempt it just opened must not open it again.
     @State private var didLand = false
 
-    /// The tutorial's walkthrough. Built with the session rather than started on
-    /// appearance, so the very first bar this page draws is already the right one.
-    @State private var guide: TutorialGuide
 
     init(session: ClimbSession,
          startsEditing: Bool = false,
@@ -109,7 +100,6 @@ struct SessionDetailView: View {
         self.startsEditing = startsEditing
         self.isOnboarding = isOnboarding
         self.opening = opening
-        _guide = State(initialValue: TutorialGuide(session: session))
         // Before anything reads a page: a note written before the tabs kept its name
         // as its first line, and the header has to be handed it rather than the main
         // page opening with the title still sitting in it. Does nothing the second
@@ -129,7 +119,6 @@ struct SessionDetailView: View {
     /// Where the note opens. The walkthrough owns the main page; a finished session
     /// opens on its review; everything else opens where a session starts.
     private static func openingTab(for session: ClimbSession) -> NoteTab {
-        if session.id == Tutorial.id { return .main }
         return session.endedAt != nil ? .review : .warmUp
     }
 
@@ -139,12 +128,51 @@ struct SessionDetailView: View {
     /// The top of the note's tree — what an attempt's climb, and so its number within
     /// that climb, is read off.
     private var rootBlocks: [NoteBlock] {
-        session.blocks.filter { $0.parent == nil }.sorted { $0.order < $1.order }
+        session.blockList.filter { $0.parent == nil }.sorted { $0.order < $1.order }
+    }
+
+    /// Every attempt row in the note, wherever it sits.
+    ///
+    /// `session.blockList` is the roots only — a child block reaches the session through
+    /// its parent — and an attempt row is always a child of the climb it was recorded
+    /// under. Looking for one there found nothing, which is why deleting a go took its
+    /// record and its video and left the row on the page: a gap that draws nothing, and
+    /// a crash the next time the page was built, because the row was still asking a
+    /// model that no longer exists how long it ran for.
+    private var attemptRows: [NoteBlock] {
+        var found: [NoteBlock] = []
+        func walk(_ blocks: [NoteBlock]) {
+            for block in blocks where !block.isDeleted {
+                if block.kind == .attempt { found.append(block) }
+                walk(block.orderedChildren)
+            }
+        }
+        walk(rootBlocks)
+        return found
+    }
+
+    /// The rows standing for one go. More than one is not a shape the page makes, but
+    /// deleting is the place a duplicate would show itself, so all of them go.
+    private func attemptBlocks(for id: UUID) -> [NoteBlock] {
+        attemptRows.filter { $0.attempt?.id == id }
+    }
+
+    /// Takes a block out of the tree and then deletes it, in that order.
+    ///
+    /// Detaching first is the half that matters: a block deleted from the context is
+    /// still in its parent's `children` until the save lands, and anything read off it
+    /// in the meantime — its kind, its text, the attempt it points at — traps.
+    private func remove(_ block: NoteBlock) {
+        if let parent = block.parent {
+            parent.childList.removeAll { $0.id == block.id }
+        } else {
+            session.blockList.removeAll { $0.id == block.id }
+        }
+        modelContext.delete(block)
     }
 
     /// The handle for the page on screen — what the bar's buttons and the attempt
     /// sheets act through.
-    private var editorController: NoteEditorController { controllers[tab.rawValue] }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -156,7 +184,7 @@ struct SessionDetailView: View {
             NoteHeader(session: session,
                        scroll: headerScroll,
                        tab: $tab,
-                       placeholder: guide.isRunning ? NoteDocument.workoutName : NoteDocument.titlePlaceholder,
+                       placeholder: NoteDocument.titlePlaceholder,
                        isTitleFocused: $isTitleFocused,
                        onBottom: { headerBottom = $0 })
         }
@@ -167,34 +195,18 @@ struct SessionDetailView: View {
         // off, and wires the keyboard swap: the global capsule gets the same
         // flip the bar chrome does — hidden the instant the keyboard bar
         // lifts, back when the clone lands or the screen exits.
-        // The rest capsule is drawn globally, over the whole stack, so the walkthrough
-        // reaches it through the bar's model rather than directly.
-        .onChange(of: guide.isRestUnlocked, initial: true) {
-            barModel.isRestLocked = !guide.isRestUnlocked
-        }
-        // Every ask answered is worth feeling — the button pressed and the name given
-        // both count, which is what `reached` counts. Only going forward: walking the
-        // walkthrough back is a correction, not an achievement.
-        .onChange(of: guide.reached) { was, now in
-            guard now > was else { return }
-            Haptics.stepDone()
-        }
-        // The walkthrough's last step, and the only one that leaves nothing behind in
-        // the note: opening the rest panel is a tap and nothing else, so it is watched
-        // here rather than read back out of the document.
-        .onChange(of: stopwatch.isChoosing) { _, isChoosing in
-            if isChoosing { guide.restOpened() }
-        }
         .confirmationDialog("Delete this climb?",
                             isPresented: Binding(get: { climbPendingDelete != nil },
                                                  set: { if !$0 { climbPendingDelete = nil } }),
                             titleVisibility: .visible) {
-            if let block = climbPendingDelete {
-                let goes = block.children.filter { $0.kind == .attempt }.count
-                Button("Delete climb and \(goes) \(goes == 1 ? "go" : "goes")",
+            if let block = climbPendingDelete, !block.isDeleted {
+                let attempts = block.childList.filter { !$0.isDeleted && $0.kind == .attempt }.count
+                Button("Delete climb and \(attempts) attempt\(attempts == 1 ? "" : "s")",
                        role: .destructive) {
-                    deleteClimb(block)
+                    // Let go of it first: the dialog rebuilds as it dismisses, and by
+                    // then the block it was holding is gone.
                     climbPendingDelete = nil
+                    deleteClimb(block)
                 }
             }
             Button("Cancel", role: .cancel) { climbPendingDelete = nil }
@@ -204,13 +216,12 @@ struct SessionDetailView: View {
         .onAppear {
             // The structured page reads the tree, so the tree has to exist. Additive
             // and once-only: `bodyText` is left exactly as it is, and clearing
-            // `didBuildBlocks` builds it again from scratch.
+            // bumping `blocksVersion` builds it again from scratch.
             if session.blocksVersion < NoteBlockMigration.version {
-                NoteBlockMigration.build(for: session, in: modelContext, library: climbs)
+                NoteBlockMigration.build(for: session, in: modelContext)
                 try? modelContext.save()
             }
             tidyEmptyHeadings()
-            if guide.isRunning { Haptics.warmUp() }
             barPark.onParkedVisibilityChange = { barModel.parkedVisible = $0 }
             sweepStrayBars()
             // A note opened by the new-note button lands typing at its name, the way
@@ -221,7 +232,6 @@ struct SessionDetailView: View {
             if ProcessInfo.processInfo.arguments.contains("-headerProbe") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                     isTitleFocused = false
-                    editorController.focus()
                 }
             }
         }
@@ -250,7 +260,6 @@ struct SessionDetailView: View {
             Haptics.selection()
             // The page being left is the one holding the keyboard, so it is the one
             // asked to give it up.
-            controllers[left.rawValue].endEditing()
             isTitleFocused = false
             // The page arrived at has its own scroll position, and nothing will report
             // it until someone touches it — so it is asked, and the head of the note
@@ -291,9 +300,6 @@ struct SessionDetailView: View {
             guard !didLand, let opening else { return }
             didLand = true
             try? await Task.sleep(for: .milliseconds(350))
-            if let reveal = opening.reveal {
-                editorController.reveal(reveal)
-            }
             guard let attemptID = opening.attemptID else { return }
             // A beat after the note has landed on the row, so the page is already at
             // the right place when the player comes down over it.
@@ -322,17 +328,6 @@ struct SessionDetailView: View {
         } message: {
             Text("This deletes the note and every attempt recorded in it.")
         }
-        // An alert, not a sheet: it lands in the middle of the note with the keyboard
-        // still up, where the row being deleted is.
-        .alert(doomedRowCount == 1 ? "Delete this attempt?" : "Delete \(doomedRowCount) attempts?",
-               isPresented: $isConfirmingRowDelete) {
-            Button("Cancel", role: .cancel) { editorController.cancelPendingDeletion() }
-            Button("Delete", role: .destructive) { editorController.confirmPendingDeletion() }
-        } message: {
-            Text(doomedRowCount == 1
-                 ? "The video will not be deleted."
-                 : "Their videos will not be deleted.")
-        }
         // A sheet, same as the replay page, so recording and replaying an attempt are
         // one shape on screen. The flow decides for itself when swipe-to-dismiss is
         // allowed — free before recording starts, off once a take is on the line.
@@ -344,10 +339,6 @@ struct SessionDetailView: View {
                     session.updatedAt = Date()
                     isCheckingIn = false
                     saveChanges()
-                    // The card is a view onto the model and never a copy of it, but it
-                    // is UIKit inside the text view and nothing tells it the model
-                    // moved — so it is asked to read itself again.
-                    editorController.refreshCheckIn()
                 },
                 onSkip: { isCheckingIn = false },
                 // Reopened from inside the note there is nowhere else for either button
@@ -358,7 +349,6 @@ struct SessionDetailView: View {
                     session.updatedAt = Date()
                     isCheckingIn = false
                     saveChanges()
-                    editorController.refreshCheckIn()
                 })
         }
         .sheet(item: $pendingAttemptID, onDismiss: closeAttemptSheet, content: attemptFlow)
@@ -381,7 +371,7 @@ struct SessionDetailView: View {
                     // its controller's `groupOrdinal` returns nil there — which is what
                     // dropped the sheet back to the session-wide number.
                     ordinal: NoteBlock.find(attempt: id, under: rootBlocks)?.attemptOrdinal
-                        ?? editorController.groupOrdinal(of: id)
+            
                         ?? session.ordinal(of: id),
                     // Every go on the structured page belongs to a climb, so the page
                     // is headed by it and the go's number reads underneath.
@@ -420,7 +410,7 @@ struct SessionDetailView: View {
     private func pageScrolled(_ distance: CGFloat, from page: NoteTab) {
         // Kept whether or not this page is the current one: it is what the head travels
         // to when the page is turned back to, and by then nothing is reporting.
-        if page == .main { mainScroll = max(0, distance) }
+        if page.usesBlocks { blockScroll[page] = max(0, distance) }
         guard page == tab else { return }
         headerScroll.travel = max(0, distance)
     }
@@ -456,6 +446,25 @@ struct SessionDetailView: View {
         .ignoresSafeArea(.all, edges: .vertical)
     }
 
+    /// The draft, narrowed to one page.
+    ///
+    /// The pager keeps the page either side of the open one alive, so both structured
+    /// pages exist at once and would both read the same `draftKind` — one tap on New
+    /// Climb, two draft rows, on two pages. The value stays single, since only one page
+    /// is ever being typed on; what is scoped is who is allowed to believe it.
+    private func draft(on page: NoteTab) -> Binding<NoteBlock.Kind?> {
+        Binding(get: { tab == page ? draftKind : nil },
+                set: { draftKind = $0 })
+    }
+
+    /// The same, for the focus handed over to be opened with the caret in it. Scoped
+    /// for a second reason too: both pages clear it on sight, and the one without the
+    /// block would get there first and clear it out from under the one that has it.
+    private func draftFocus(on page: NoteTab) -> Binding<UUID?> {
+        Binding(get: { tab == page ? focusToEdit : nil },
+                set: { focusToEdit = $0 })
+    }
+
     /// One page. Three of the four are editors; the review is not a document at all —
     /// it is counted off what the other three logged, so it is built rather than typed
     /// into. See `SessionReviewView`.
@@ -466,11 +475,12 @@ struct SessionDetailView: View {
                               topInset: headerBottom,
                               onChange: saveChanges,
                               onEnd: {})
-        } else if page == .main {
-            // The structured page, on the tab that matters most. The other two are
-            // still the old editor: this is the comparison, not the replacement.
+        } else if page.usesBlocks {
+            // The warm-up and the main page, both built from the tree. The editor is
+            // down to the pages nobody logs a session on.
             SessionBlockView(
                 session: session,
+                tab: page,
                 topInset: headerBottom,
                 onRecord: { climb in
                     pendingClimbBlock = climb
@@ -487,63 +497,42 @@ struct SessionDetailView: View {
                     openedAttemptID = id
                     editedAttemptID = id
                 },
-                addingClimb: $isAddingClimb,
-                onCreateClimb: { name in makeClimbBlock(named: name) },
+                draftKind: draft(on: page),
+                onCreateDraft: { kind, name in
+                    if kind == .climb { makeClimbBlock(named: name) }
+                    else { addSectionBlock(named: name) }
+                },
                 onDeleteClimb: { askToDeleteClimb($0) },
+                onUngroupSection: { ungroupSection($0) },
                 onDeleteBlock: { deleteBlock($0) },
-                focusToEdit: $focusToEdit,
-                addingSection: $isAddingSection,
-                onCreateSection: { name in addSectionBlock(named: name) },
+                onMoveBlock: { block, parent, after in
+                    // Animated from here rather than inside: the rows are built from the
+                    // tree, so the change to the tree is the thing the page animates
+                    // from — the climb and everything under it slide to the new join
+                    // together, because they are one group in the layout.
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        moveBlock(block, into: parent, after: after)
+                    }
+                },
+                focusToEdit: draftFocus(on: page),
                 keyboardHeight: keyboardHeight,
-                onScroll: { pageScrolled($0, from: .main) }
+                onScroll: { pageScrolled($0, from: page) }
             )
             // What the bar over the keyboard does, for whichever field on this page is
             // being typed into.
             .environment(\.noteBarActions, NoteBarActions(
                 stopwatch: stopwatch,
-                guide: guide,
-                onAddClimb: { isAddingClimb = true },
-                onAddSection: { isAddingSection = true },
+                onAddClimb: { draftKind = .climb },
+                onAddSection: { draftKind = .folder },
                 onStartAttempt: startAttempt,
                 onAddFocus: addFocusBlock))
         } else {
-            editor(for: page)
+            // The check-in, and the only page left that is neither a document nor
+            // counted: one card, hosted directly. See `CheckInPage`.
+            CheckInPage(session: session,
+                        topInset: headerBottom,
+                        onOpen: { isCheckingIn = true })
         }
-    }
-
-    private func editor(for page: NoteTab) -> some View {
-        NoteEditor(
-            session: session,
-            tab: page,
-            controller: controllers[page.rawValue],
-            onStartAttempt: startAttempt,
-            onAddClimb: { editorController.insertClimbHeader() },
-            onAddSection: { editorController.insertSectionHeader() },
-            onAddFocus: addFocusBlock,
-            stopwatch: stopwatch,
-            guide: guide,
-            barPark: barPark,
-            onOpenAttempt: {
-                openedAttemptStart = nil
-                openedAttemptID = $0
-                editedAttemptID = $0
-            },
-            onSeekAttempt: { id, seconds in
-                openedAttemptStart = seconds
-                openedAttemptID = id
-                editedAttemptID = id
-            },
-            legacyClimbName: { id in climbs.first { $0.id == id }?.name },
-            onConfirmDelete: { count in
-                doomedRowCount = count
-                isConfirmingRowDelete = true
-            },
-            onChange: saveChanges,
-            onFocusChange: { focused in focusChanged(page, focused: focused) },
-            onOpenCheckIn: { isCheckingIn = true },
-            onScroll: { pageScrolled($0, from: page) },
-            topInset: headerBottom
-        )
     }
 
     /// A page taking or giving up the keyboard. Two pages can report in one turn of the
@@ -576,7 +565,6 @@ struct SessionDetailView: View {
         } else if isEditing || isTitleFocused {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    editorController.endEditing()
                     isTitleFocused = false
                 } label: {
                     Label { Text("Done") } icon: { topBarGlyph("checkmark") }
@@ -616,55 +604,51 @@ struct SessionDetailView: View {
         // keyboard swap.
         ToolbarItemGroup(placement: .bottomBar) {
             Button {
-                if tab == .main { isAddingSection = true } else { editorController.insertSectionHeader() }
+                draftKind = .folder
             } label: {
                 Label { Text("New Folder") } icon: {
                     // A folder, not "AA": a section is a group of climbs, and the old
                     // mark named the typographic operation that happened to make one.
-                    systemBarGlyph("folder.fill", opacity: lockedFade(guide.isSectionUnlocked))
+                    systemBarGlyph("folder.fill")
                 }
             }
             .labelStyle(.iconOnly)
             .dampedToolbarMorph()
-            .allowsHitTesting(guide.isSectionUnlocked)
             // Darkened out while the tutorial's walkthrough is still working up to
             // them — see `TutorialGuide`. Both bars dim the same buttons, so the
             // keyboard swap lands on the same pill either way. Held back by hit
             // testing rather than `disabled`, which the system dims a second time
             // on top of ours and would leave this bar darker than the clone.
             Button {
-                if tab == .main { isAddingClimb = true } else { editorController.insertClimbHeader() }
+                draftKind = .climb
             } label: {
                 Label { Text("New Climb") } icon: {
                     // A circle, not a plus: it is the mark a climb wears on the page,
                     // so the button shows the thing it makes. The rest of this bar
                     // names nouns too — a section is `textformat.size`, a go is a
                     // camera — and `plus` was the one verb in the row.
-                    systemBarGlyph("circle.fill", opacity: lockedFade(guide.isClimbUnlocked))
+                    systemBarGlyph("circle.fill")
                 }
             }
             .labelStyle(.iconOnly)
             .dampedToolbarMorph()
-            .allowsHitTesting(guide.isClimbUnlocked)
             Button(action: startAttempt) {
                 Label { Text("Record Attempt") } icon: {
-                    systemBarGlyph("video.fill", opacity: lockedFade(guide.isAttemptUnlocked))
+                    systemBarGlyph("video.fill")
                 }
             }
             .labelStyle(.iconOnly)
             .dampedToolbarMorph()
-            .allowsHitTesting(guide.isAttemptUnlocked)
             // Last in the group, past the camera: a focus is what you set once the go
             // is behind you and you are sitting the rest out, so it sits at the end of
             // the row rather than in the middle of the things you reach for first.
             Button(action: addFocusBlock) {
                 Label { Text("New Focus") } icon: {
-                    systemBarGlyph("target", opacity: lockedFade(guide.isAttemptUnlocked))
+                    systemBarGlyph("target")
                 }
             }
             .labelStyle(.iconOnly)
             .dampedToolbarMorph()
-            .allowsHitTesting(guide.isAttemptUnlocked)
         }
         ToolbarSpacer(.flexible, placement: .bottomBar)
         ToolbarItem(placement: .bottomBar) {
@@ -681,9 +665,6 @@ struct SessionDetailView: View {
                     .contentShape(Rectangle().inset(by: -14))
             }
             .buttonStyle(.plain)
-            // The capsule it stands in for is dark and deaf during the walkthrough;
-            // the relay has to be too, or the panel opens from behind it.
-            .disabled(!guide.isRestUnlocked)
         }
         .sharedBackgroundVisibility(.hidden)
     }
@@ -695,22 +676,37 @@ struct SessionDetailView: View {
         barPark.sweepStrayToolbars(for: delay + 0.6)
     }
 
-    /// How far down a bar glyph is drawn for a step the walkthrough has not reached.
-    private func lockedFade(_ isUnlocked: Bool) -> Double {
-        isUnlocked ? 1 : TutorialGuide.lockedOpacity
-    }
 
     // MARK: Building the structured page
+
+    /// The page the bar's buttons write onto: whichever structured page is open.
+    ///
+    /// Every one of the helpers below used to say `.main` outright, from when that was
+    /// the only page built out of blocks. Now that the warm-up is one too, a climb added
+    /// while the warm-up is open has to be filed on the warm-up — same tree, same
+    /// shapes, different tab. The fallback is only for the two pages that have no blocks
+    /// at all, where none of this is reachable anyway.
+    private var blockTab: NoteTab { tab.usesBlocks ? tab : .main }
 
     /// Where a new top-level thing goes: under the last section on the page, or at the
     /// page's own end when there isn't one. A section is top-level and everything
     /// written after it belongs to it, so the last one is the open group.
     private var openSection: NoteBlock? {
-        rootBlocks.last { $0.kind == .section && $0.tab == .main }
+        rootBlocks.last { $0.kind == .folder && $0.tab == blockTab }
     }
 
     private func nextOrder(under parent: NoteBlock?) -> Int {
-        (parent?.children.count ?? rootBlocks.filter { $0.tab == .main }.count)
+        (parent?.childList.count ?? rootBlocks.filter { $0.tab == blockTab }.count)
+    }
+
+    /// One past the last order among a set of siblings, which is not the same number as
+    /// how many of them there are. Moving a block out of a group leaves a hole in its
+    /// orders, and `count` after that collides with the row already holding it — two
+    /// blocks at the same order sort against each other arbitrarily, so the row lands
+    /// in the middle of the group instead of at its end.
+    private func endOrder(under parent: NoteBlock?) -> Int {
+        let siblings = parent?.childList ?? rootBlocks.filter { $0.tab == blockTab }
+        return (siblings.filter { !$0.isDeleted }.map(\.order).max() ?? -1) + 1
     }
 
     /// Writes a climb onto the page. Called only once there is something to write —
@@ -718,7 +714,7 @@ struct SessionDetailView: View {
     @discardableResult
     private func makeClimbBlock(named name: String) -> NoteBlock {
         let parent = openSection
-        let block = NoteBlock(kind: .climb, tab: .main,
+        let block = NoteBlock(kind: .climb, tab: blockTab,
                               order: nextOrder(under: parent), text: name)
         modelContext.insert(block)
         if let parent { block.parent = parent } else { block.session = session }
@@ -734,7 +730,7 @@ struct SessionDetailView: View {
     /// The confirmation is about the recordings. A climb's block cascades to its
     /// attempts' blocks, and the videos those point at exist nowhere else.
     private func askToDeleteClimb(_ block: NoteBlock) {
-        let goes = block.children.filter { $0.kind == .attempt }.count
+        let goes = block.childList.filter { $0.kind == .attempt }.count
         if goes == 0 {
             deleteClimb(block)
         } else {
@@ -743,10 +739,31 @@ struct SessionDetailView: View {
     }
 
     private func deleteClimb(_ block: NoteBlock) {
-        for child in block.children where child.kind == .attempt {
-            if let id = child.attempt?.id { discardAttempt(id: id) }
+        // Snapshotted first: each `discardAttempt` takes its row out of this same array,
+        // and walking a relationship while it is being emptied skips half of it.
+        for id in block.orderedChildren.filter({ $0.kind == .attempt }).compactMap({ $0.attempt?.id }) {
+            discardAttempt(id: id)
         }
-        modelContext.delete(block)
+        remove(block)
+        saveChanges()
+        Haptics.selection()
+    }
+
+    /// Takes a folder off the page and leaves what was in it where the folder stood,
+    /// in the order it was. A folder is only a grouping — the climbs and their
+    /// recordings are the record, and this touches none of them — so there is no
+    /// dialog: nothing is being lost. An empty folder simply goes.
+    private func ungroupSection(_ block: NoteBlock) {
+        guard block.kind == .folder else { return }
+        // Each child steps out to the page just below the one before it, the first
+        // just below the folder itself — the same move a drag makes, so the page
+        // renumbers the same way.
+        var after = block.id
+        for child in block.orderedChildren.filter({ !$0.isDeleted }) {
+            moveBlock(child, into: nil, after: after)
+            after = child.id
+        }
+        remove(block)
         saveChanges()
         Haptics.selection()
     }
@@ -754,8 +771,8 @@ struct SessionDetailView: View {
     /// Writes a section onto the page. Called only once it has a name — an unnamed
     /// one never becomes a block at all.
     private func addSectionBlock(named name: String) {
-        let block = NoteBlock(kind: .section, tab: .main,
-                              order: rootBlocks.filter { $0.tab == .main }.count,
+        let block = NoteBlock(kind: .folder, tab: blockTab,
+                              order: rootBlocks.filter { $0.tab == blockTab }.count,
                               text: name)
         modelContext.insert(block)
         block.session = session
@@ -772,7 +789,7 @@ struct SessionDetailView: View {
             for block in blocks {
                 if block.groups,
                    block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   block.children.isEmpty {
+                   block.childList.isEmpty {
                     doomed.append(block)
                 }
                 walk(block.orderedChildren)
@@ -780,7 +797,7 @@ struct SessionDetailView: View {
         }
         walk(rootBlocks)
         guard !doomed.isEmpty else { return }
-        for block in doomed { modelContext.delete(block) }
+        for block in doomed { remove(block) }
         saveChanges()
     }
 
@@ -816,7 +833,7 @@ struct SessionDetailView: View {
     /// opened headed "Attempt 1" with no climb on it. The last climb on the page is
     /// the answer either way, which is what the bar's camera means.
     private var recordingClimb: NoteBlock? {
-        pendingClimbBlock ?? (tab == .main ? lastClimbBlock : nil)
+        pendingClimbBlock ?? (tab.usesBlocks ? lastClimbBlock : nil)
     }
 
     /// The climb the recording in flight belongs to — its block if it has one, or the
@@ -828,7 +845,7 @@ struct SessionDetailView: View {
 
     /// The number the go about to be recorded will carry within its climb.
     private var recordingOrdinal: Int? {
-        recordingClimb.map { $0.children.filter { $0.kind == .attempt }.count + 1 }
+        recordingClimb.map { $0.childList.filter { $0.kind == .attempt }.count + 1 }
     }
 
     /// A climb's name as a heading reads it: an empty one is still a climb, and says so.
@@ -847,7 +864,7 @@ struct SessionDetailView: View {
                 walk(block.orderedChildren)
             }
         }
-        walk(rootBlocks.filter { $0.tab == .main })
+        walk(rootBlocks.filter { $0.tab == blockTab })
         return found
     }
 
@@ -855,51 +872,133 @@ struct SessionDetailView: View {
 
     /// Writes a focus onto the page — what you are trying on the next go.
     ///
-    /// It lands where you are rather than at the end: under the climb you are on if
-    /// there is one, so a focus reads as belonging to that problem, and at the top
-    /// level otherwise.
+    /// It lands at the end of the page, beside the climbs rather than inside one. It
+    /// used to be filed under the last climb written, on the reasoning that a focus
+    /// reads as belonging to the problem you are on — which meant a focus could never
+    /// simply *be* on the page. Written any time after a climb it became that climb's:
+    /// it folded away with it, and its goes inherited it, whether or not you meant the
+    /// two to have anything to do with each other.
+    ///
+    /// So the page is sequential. A focus goes where you put it, and dropping it onto
+    /// a climb is what makes it that climb's — see `moveFocus`.
     private func addFocusBlock() {
-        let parent = lastClimbBlock
-        let block = NoteBlock(kind: .focus, tab: .main,
-                              order: parent?.children.count ?? rootBlocks.filter { $0.tab == .main }.count)
-        block.parent = parent
-        if parent == nil { block.session = session }
+        // A draft open when this is pressed is the same change of mind New Folder and
+        // New Climb already handle between themselves: you meant a focus, not that. The
+        // draft has nothing written behind it, so it simply goes — leaving it would put
+        // an empty heading on the page beside the card you actually asked for.
+        draftKind = nil
+        // The open section, the same one a new climb lands in — a section is the group
+        // you are writing inside, and a focus written there belongs to the page under
+        // that heading. A climb is not: a climb is a thing on the page beside it.
+        let parent = openSection
+        let block = NoteBlock(kind: .focus, tab: blockTab, order: endOrder(under: parent))
         modelContext.insert(block)
+        if let parent { block.parent = parent } else { block.session = session }
         saveChanges()
         focusToEdit = block.id
+    }
+
+    /// Puts a block somewhere else on the page.
+    ///
+    /// Under `parent` — a climb, a section, or the page itself when nil — following the
+    /// sibling `after` names, or at the head of that group when that is nil. One method
+    /// for both halves of a move, because they are the same edit: a climb dragged two
+    /// rows up and a go dragged onto a different climb both come down to "take it out
+    /// of the list it is in and put it into this one, here".
+    ///
+    /// Stated as *after this sibling* rather than as an index. The page hands over a
+    /// boundary it read off the rows on screen, and by the time this runs those rows
+    /// have been rebuilt — an index into a list that has moved names the wrong gap,
+    /// while a sibling names the same join however the list around it has changed.
+    private func moveBlock(_ block: NoteBlock, into parent: NoteBlock?, after: UUID?) {
+        // A climb inside a climb is not a shape the tree has, and a go belongs to a
+        // climb or to nothing.
+        guard parent?.kind != .attempt, parent?.kind != .focus, parent?.id != block.id else { return }
+        if block.kind == .climb, parent?.kind == .climb { return }
+        if block.kind == .attempt, parent?.kind != .climb { return }
+        // "After itself" is the boundary just below the group it already occupies —
+        // where it is. Left to the renumbering below it would read as a sibling that
+        // is not in the list, fall back to the head of the group, and send a climb
+        // dropped an inch below itself all the way to the top of the page.
+        if after == block.id { return }
+
+        // Out of its old container before it goes into the new one, the way `remove`
+        // does it. A block still listed by the group it left while the group it joined
+        // holds it too is a row the page draws twice.
+        if let old = block.parent {
+            old.childList.removeAll { $0.id == block.id }
+        } else {
+            session.blockList.removeAll { $0.id == block.id }
+        }
+        block.parent = parent
+        // A child reaches the session through its parent; only a root holds it itself.
+        // Leaving both set would put the row at the top level *and* inside the group.
+        block.session = parent == nil ? session : nil
+
+        // The whole group renumbered rather than one number picked to sit between two
+        // others. Orders are integers, so there is not always a number between them —
+        // and a gap left by an earlier move is exactly where a `count` collides with
+        // the row already holding it.
+        var siblings = (parent?.childList ?? session.blockList.filter { $0.parent == nil && $0.tab == blockTab })
+            .filter { !$0.isDeleted && $0.id != block.id }
+            .sorted { $0.order < $1.order }
+        let index = after.flatMap { id in siblings.firstIndex { $0.id == id }.map { $0 + 1 } } ?? 0
+        siblings.insert(block, at: min(index, siblings.count))
+        for (position, sibling) in siblings.enumerated() { sibling.order = position }
+
+        // The go's own record of which problem it was on, which is read off the tree
+        // would otherwise still name the climb it was dragged off.
+        // Dropped onto a climb that is shut, the card would land somewhere you cannot
+        // see it. Opening the climb is the only answer the page can give: you put it
+        // there, so it shows you where "there" is.
+        if parent?.kind == .climb { parent?.isFolded = false }
+        saveChanges()
+        Haptics.selection()
     }
 
     /// Takes a block off the page. Only a focus for now, which asks for this itself
     /// when it is committed empty.
     private func deleteBlock(_ block: NoteBlock) {
-        modelContext.delete(block)
+        remove(block)
         saveChanges()
     }
 
     /// What the go about to be recorded is for.
     ///
-    /// The focus written under the climb it will belong to, newest first — a climb you
+    /// The focus filed under the climb it will belong to, newest first — a climb you
     /// come back to later in the session keeps whatever you last decided about it. With
-    /// nothing there, the last focus written anywhere in the session, which is what a
-    /// go on a fresh climb inherits.
+    /// nothing there, the last focus left loose on the page, which stands for the
+    /// session rather than for one problem and is what a go on a fresh climb inherits.
     private var focusForNextAttempt: String {
         let climb = pendingClimbBlock ?? lastClimbBlock
-        if let own = climb?.orderedChildren.last(where: { $0.kind == .focus })?.text,
-           !own.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let own = climb?.orderedChildren.last(where: { $0.kind == .focus && written($0) })?.text {
             return own
         }
-        var latest: NoteBlock?
+        return looseFocus
+    }
+
+    /// The last focus not filed under any climb. Read in the order the page draws —
+    /// "last" is the one furthest down it, which the old comparison on `order` could
+    /// not tell, since two blocks in different groups number themselves independently
+    /// and a climb's first child and the page's first row are both zero.
+    private var looseFocus: String {
+        var found: String?
         func walk(_ blocks: [NoteBlock]) {
-            for block in blocks {
-                if block.kind == .focus,
-                   !block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    if latest == nil || block.order >= latest!.order { latest = block }
+            for block in blocks where !block.isDeleted {
+                if block.kind == .focus, block.parent?.kind != .climb, written(block) {
+                    found = block.text
                 }
                 walk(block.orderedChildren)
             }
         }
-        walk(rootBlocks.filter { $0.tab == .main })
-        return latest?.text ?? ""
+        walk(rootBlocks.filter { $0.tab == blockTab })
+        return found ?? ""
+    }
+
+    /// Whether anything was actually written in a block. An empty focus deletes itself
+    /// on the way out, but one still open with the caret in it is on the page.
+    private func written(_ block: NoteBlock) -> Bool {
+        !block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// How far a page is scrolled, for the head of the note to travel to when that page
@@ -914,7 +1013,8 @@ struct SessionDetailView: View {
     /// the type-checker's budget that one more argument on the attempt sheet tipped it
     /// into "unable to type-check in reasonable time".
     private func scrollPosition(of page: NoteTab) -> CGFloat {
-        page == .main ? mainScroll : max(0, controllers[page.rawValue].scrolledDistance)
+        page.usesBlocks ? (blockScroll[page] ?? 0)
+                        : 0
     }
 
     /// The camera and the page that follows it, as a method rather than inline in the
@@ -928,13 +1028,14 @@ struct SessionDetailView: View {
     private func attemptFlow(for id: UUID) -> some View {
             AttemptFlowView(
                 attemptID: id,
-                // Recording from a climb's page: the number is that climb's next, not
-                // the page's.
-                ordinal: recordingOrdinal ?? editorController.nextAttemptOrdinal(),
+                // The number the go carries within its climb. Nothing outside a climb
+                // is numbered any more — the page-wide count came off the prose, and
+                // a go with no heading over it is not the *n*th of anything.
+                ordinal: recordingOrdinal ?? 1,
                 // The heading this attempt will land under, so the recording page is
                 // headed like the replay page.
                 focus: focusForNextAttempt,
-                climbName: pendingClimbName ?? editorController.currentClimbName(),
+                climbName: pendingClimbName,
                 // The rest clock is started by the flow itself, the moment the
                 // recording stops — the page that follows shows it running.
                 stopwatch: stopwatch,
@@ -948,7 +1049,7 @@ struct SessionDetailView: View {
     private func startAttempt() {
         // On the structured page a go always belongs to a climb, so one is chosen (or
         // made) before the camera opens rather than the row landing loose at the end.
-        if tab == .main, pendingClimbBlock == nil, pendingNewClimbName == nil {
+        if tab.usesBlocks, pendingClimbBlock == nil, pendingNewClimbName == nil {
             if let existing = lastClimbBlock {
                 pendingClimbBlock = existing
             } else {
@@ -977,11 +1078,11 @@ struct SessionDetailView: View {
         // sets `attempt.session` itself — assigning it first as well wrote both ends of
         // the same relationship in one turn, which is how the attempt ended up in the
         // array twice and the array ended up inconsistent.
-        session.attempts.append(attempt)
+        session.attemptList.append(attempt)
         modelContext.insert(attempt)
         // PostHog: track new attempt recording
         PostHogSDK.shared.capture("attempt_recorded", properties: [
-            "attempt_count": session.attempts.count,
+            "attempt_count": session.attemptList.count,
             "duration_seconds": Int(captured.duration),
         ])
 
@@ -999,19 +1100,17 @@ struct SessionDetailView: View {
             pendingNewClimbName = nil
         }
         if let climbBlock = pendingClimbBlock {
-            let row = NoteBlock(kind: .attempt, tab: .main,
-                                order: climbBlock.children.count)
+            let row = NoteBlock(kind: .attempt, tab: blockTab,
+                                order: climbBlock.childList.count)
             row.attempt = attempt
             row.parent = climbBlock
-            climbBlock.children.append(row)
+            climbBlock.childList.append(row)
             modelContext.insert(row)
-            attempt.climb = climbBlock.climb
             pendingClimbBlock = nil
         }
 
         // Inserting rebuilds the rows, which also refreshes the heading's now-stale
         // "7 attempts · 3 sessions" line and renumbers the group.
-        editorController.insertAttempt(id: id)
         saveChanges()
     }
 
@@ -1023,17 +1122,14 @@ struct SessionDetailView: View {
         // PostHog: track attempt deletion
         PostHogSDK.shared.capture("attempt_deleted")
         let doomed = session.attempt(with: id) ?? detached.first { $0.attempt.id == id }?.attempt
-        editorController.removeMarker(for: id)
         detached.removeAll { $0.attempt.id == id }
-        session.attempts.removeAll { $0.id == id }
+        session.attemptList.removeAll { $0.id == id }
         // The block that stood for it goes too. The old page's row *is* its marker, so
         // `removeMarker` was the whole job there; on the structured page the row is a
         // `NoteBlock` holding a reference to the attempt, and deleting only the attempt
         // left the block behind pointing at nothing — a row that renders as an empty
         // gap and comes back on every relaunch.
-        for block in session.blocks where block.attempt?.id == id {
-            modelContext.delete(block)
-        }
+        for block in attemptBlocks(for: id) { remove(block) }
         if let doomed {
             VideoStore.delete(doomed)
             modelContext.delete(doomed)
@@ -1055,7 +1151,6 @@ struct SessionDetailView: View {
         }
         attemptRestStart = nil
         syncEditedAttempt()
-        editorController.focus()
     }
 
     /// Takes a row out of the note from the attempt page itself.
@@ -1065,15 +1160,12 @@ struct SessionDetailView: View {
     /// gone they land as ordinary text — clip clocks and all — with nothing left to
     /// bind them to. `discardAttempt` clears it for the same reason.
     private func removeAttemptRow(id: UUID) {
-        editorController.removeMarker(for: id)
         // The structured page has no marker and no reconcile-on-dismiss, so removing
         // the marker removed nothing here: Retake and Delete from the review sheet were
         // no-ops on the tree, and a retake then recorded a *second* attempt beside the
         // one it was meant to replace. The block is the row on this page, so the block
         // is what has to go.
-        for block in session.blocks where block.attempt?.id == id {
-            modelContext.delete(block)
-        }
+        for block in attemptBlocks(for: id) { remove(block) }
         editedAttemptID = nil
         openedAttemptStart = nil
     }
@@ -1086,9 +1178,7 @@ struct SessionDetailView: View {
         openedAttemptStart = nil
         guard let attempt = session.attempt(with: id) else { return }
 
-        editorController.setNotes(attempt.notes, for: id)
         saveChanges()
-        editorController.refreshRows()
     }
 
     /// The note *is* the session, so deleting it takes every attempt and video with it.
@@ -1097,14 +1187,14 @@ struct SessionDetailView: View {
     private func deleteSession() {
         // PostHog: track session deletion
         PostHogSDK.shared.capture("session_deleted", properties: [
-            "attempt_count": session.attempts.count,
+            "attempt_count": session.attemptList.count,
         ])
         let session = session
         let context = modelContext
         dismiss()
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(400))
-            session.attempts.forEach(VideoStore.delete)
+            session.attemptList.forEach(VideoStore.delete)
             context.delete(session)
             try? context.save()
         }
@@ -1120,19 +1210,37 @@ struct SessionDetailView: View {
     /// put the row back and the attempt has to come back whole. A marker that reappears
     /// re-links the attempt it stands for, climb and all.
     private func reconcileAttempts() {
+        // The tree's rows count as references too. A typed page says which attempts
+        // exist with the markers in its text; a structured page has no text and writes
+        // no markers, so reconciling against `allAttachmentIDs` alone read every go
+        // recorded on the main page as a row that had been deleted, and detached it the
+        // moment it was saved.
+        let rows = attemptRows
         let referenced = Set(session.allAttachmentIDs)
+            .union(rows.compactMap { $0.attempt?.id })
 
-        for orphan in session.attempts where !referenced.contains(orphan.id) {
-            detached.append(DetachedAttempt(attempt: orphan, climb: orphan.climb))
-            orphan.climb = nil
+        // Putting back what that rule took. A note reconciled while it was true has
+        // goes the page still draws and the session no longer holds — unlinked, and
+        // stamped deleted on the way out, so they counted towards nothing. The row is
+        // the evidence the go is real, so the row is what restores it.
+        for block in rows {
+            guard let attempt = block.attempt, !attempt.isDeleted,
+                  session.attempt(with: attempt.id) == nil,
+                  !detached.contains(where: { $0.attempt.id == attempt.id })
+            else { continue }
+            attempt.deletedAt = nil
+            attempt.session = session
+        }
+
+        for orphan in session.attemptList where !referenced.contains(orphan.id) {
+            detached.append(DetachedAttempt(attempt: orphan))
             orphan.session = nil
         }
-        session.attempts.removeAll { !referenced.contains($0.id) }
+        session.attemptList.removeAll { !referenced.contains($0.id) }
 
         for entry in detached where referenced.contains(entry.attempt.id) {
             entry.attempt.session = session
-            entry.attempt.climb = entry.climb
-            session.attempts.append(entry.attempt)
+            session.attemptList.append(entry.attempt)
         }
         detached.removeAll { referenced.contains($0.attempt.id) }
     }
@@ -1151,11 +1259,8 @@ struct SessionDetailView: View {
 }
 
 /// An attempt whose row is out of the document but whose deletion is still undoable.
-/// The climb is held alongside it because detaching has to clear the link — otherwise
-/// the climb keeps counting a go the note no longer shows.
 private struct DetachedAttempt {
     let attempt: Attempt
-    let climb: Climb?
 }
 
 /// Lets `UUID` drive `sheet(item:)` / `fullScreenCover(item:)`.

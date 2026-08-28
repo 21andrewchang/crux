@@ -13,7 +13,9 @@ enum Legal {
     /// actually wanted — it is the EULA the app is shipped under by default anyway.
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
 
-    /// TODO: replace with the real privacy policy before submitting. This one is a
-    /// placeholder and will fail review.
-    static let privacy = URL(string: "https://example.com/crux/privacy")!
+    /// Served from this repo's own `docs/privacy/`, so the policy is versioned with the
+    /// binary it describes — a policy that has drifted from what the app actually sends
+    /// is the thing that gets an app pulled, and keeping the two in one place is what
+    /// stops the drift. The same URL goes in App Store Connect.
+    static let privacy = URL(string: "https://21andrewchang.github.io/crux/privacy/")!
 }

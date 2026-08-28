@@ -19,11 +19,51 @@ DEVICE_ID="B912DCD3-C247-58B4-98AA-A014D4C521B4"
 BUNDLE_ID="com.627b8d.Crux"
 ROOT="$HOME/CruxBackups"
 CONTAINER="Library/Application Support"
+REMOTE_HOST="${REMOTE_HOST:-andrewchang@100.92.210.96}"
+REMOTE_TMP="/tmp/crux-backup"
 
-pull() { xcrun devicectl device copy from --device "$DEVICE_ID" --domain-type appDataContainer \
+# The phone is wherever it is plugged in. When that is not this machine it is on
+# Andrew's MacBook, so every copy hops through there the way reinstall.sh does —
+# devicectl runs beside the phone and rsync carries the bytes the rest of the way.
+device_state() { xcrun devicectl list devices 2>/dev/null | grep "$DEVICE_ID" | awk '{print $4}'; }
+if [[ "$(device_state)" == (connected|available) ]]; then
+  REMOTE=0
+else
+  REMOTE=1
+  echo "==> Phone not here; going through $REMOTE_HOST"
+fi
+
+copy_from() { xcrun devicectl device copy from --device "$DEVICE_ID" --domain-type appDataContainer \
   --domain-identifier "$BUNDLE_ID" --source "$1" --destination "$2" >/dev/null 2>&1; }
-push() { xcrun devicectl device copy to --device "$DEVICE_ID" --domain-type appDataContainer \
+copy_to() { xcrun devicectl device copy to --device "$DEVICE_ID" --domain-type appDataContainer \
   --domain-identifier "$BUNDLE_ID" --source "$1" --destination "$2" >/dev/null 2>&1; }
+
+pull() {
+  (( REMOTE )) || { copy_from "$1" "$2"; return; }
+  local base="${1:t}"
+  ssh "$REMOTE_HOST" "mkdir -p '$REMOTE_TMP' && rm -rf '$REMOTE_TMP/$base' &&
+    xcrun devicectl device copy from --device $DEVICE_ID --domain-type appDataContainer \
+      --domain-identifier $BUNDLE_ID --source '$1' --destination '$REMOTE_TMP/$base'" >/dev/null 2>&1 || return 1
+  rsync -a "$REMOTE_HOST:'$REMOTE_TMP/$base'" "$2" >/dev/null 2>&1 || return 1
+  ssh "$REMOTE_HOST" "rm -rf '$REMOTE_TMP/$base'" >/dev/null 2>&1 || true
+}
+
+push() {
+  (( REMOTE )) || { copy_to "$1" "$2"; return; }
+  local base="${1:t}"
+  ssh "$REMOTE_HOST" "mkdir -p '$REMOTE_TMP' && rm -rf '$REMOTE_TMP/$base'" >/dev/null 2>&1 || return 1
+  rsync -a "$1" "$REMOTE_HOST:'$REMOTE_TMP/'" >/dev/null 2>&1 || return 1
+  ssh "$REMOTE_HOST" "xcrun devicectl device copy to --device $DEVICE_ID --domain-type appDataContainer \
+    --domain-identifier $BUNDLE_ID --source '$REMOTE_TMP/$base' --destination '$2'" >/dev/null 2>&1 || return 1
+}
+
+relaunch() {
+  if (( REMOTE )); then
+    ssh "$REMOTE_HOST" "xcrun devicectl device process launch --device $DEVICE_ID --terminate-existing $BUNDLE_ID" >/dev/null 2>&1
+  else
+    xcrun devicectl device process launch --device "$DEVICE_ID" --terminate-existing "$BUNDLE_ID" >/dev/null
+  fi
+}
 
 # What is actually in a store, so a backup reports what it caught rather than only
 # that it ran. A run that comes back with zero sessions is the interesting case.
@@ -57,7 +97,7 @@ case "${1:-}" in
       [[ -f "$DIR/$f" ]] && { echo "    $f"; push "$DIR/$f" "$CONTAINER/$f"; }
     done
     [[ -d "$DIR/Attempts" ]] && { echo "    Attempts (this is the slow one)"; push "$DIR/Attempts" "$CONTAINER/Attempts"; }
-    xcrun devicectl device process launch --device "$DEVICE_ID" --terminate-existing "$BUNDLE_ID" >/dev/null
+    relaunch
     echo "==> Restored and relaunched."
     ;;
 
@@ -74,7 +114,7 @@ case "${1:-}" in
     if ! pull "$CONTAINER/default.store" "$DEST/default.store"; then
       rmdir "$DEST" 2>/dev/null || true
       echo "!! Could not read the store off the phone — nothing was backed up." >&2
-      echo "   Check it is plugged in, unlocked, and trusts this Mac." >&2
+      echo "   Check it is plugged in, unlocked, and trusts the Mac it is on." >&2
       exit 1
     fi
     # These two may genuinely not exist: SwiftData checkpoints the WAL on a clean

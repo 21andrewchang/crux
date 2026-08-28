@@ -1,4 +1,5 @@
 import SwiftUI
+import simd
 
 /// The profile as a card you turn over, rather than a screen you go to.
 ///
@@ -47,7 +48,7 @@ struct ProfileCard: View {
     /// How far the card drops on the way out — further than it rose.
     ///
     /// The arrival's 480 is a distance chosen for how the curve reads, not for where the
-    /// edge of the screen is, and it does not actually clear it: a card 468 tall sitting
+    /// edge of the screen is, and it does not actually clear it: a card 520 tall sitting
     /// in the middle of the phone still has its top third on screen 480 points down. On
     /// the way in that is invisible, because it happens in the first few frames at the
     /// fastest part of the move. On the way out it is the last thing you see — the card
@@ -86,11 +87,12 @@ struct ProfileCard: View {
     @State private var dragAngle: Double = 0
     /// The card is one size whichever way up it is. Sized here rather than by whichever
     /// face happens to be taller, or the panel resizes mid-turn — which is the stretch.
-    private static let cardHeight: CGFloat = 468
+    private static let cardHeight: CGFloat = 520
 
-    /// Shallow. A strong perspective foreshortens hard at the quarter turn, and on a
-    /// panel this tall that reads as the card being squeezed rather than turned.
-    private static let perspective: CGFloat = 0.22
+    /// How far the eye is from the card, in points. Farther is flatter: a strong
+    /// perspective foreshortens hard at the quarter turn, and on a panel this tall that
+    /// reads as the card being squeezed rather than turned.
+    private static let eye: CGFloat = 1500
 
     private static let turn = Animation.spring(response: 0.6, dampingFraction: 0.86)
 
@@ -156,14 +158,12 @@ struct ProfileCard: View {
     /// when the pair is upside down it is the side reading the right way up, and each
     /// face is hidden past the quarter turn so neither is ever seen mirrored.
     private var card: some View {
-        ZStack {
-            face(.front)
-                .modifier(Flip(angle: angle + dragAngle, isBack: false))
-
-            face(.back)
-                .modifier(Flip(angle: angle + dragAngle, isBack: true))
-        }
-        .gesture(spin)
+        face(.front)
+            .modifier(Slab(angle: angle + dragAngle, back: face(.back)))
+            // Under the whole object rather than under each face: a shadow on the
+            // face alone falls across the edge next to it.
+            .shadow(color: .black.opacity(0.6), radius: 34, y: 16)
+            .gesture(spin)
         .padding(.horizontal, 24)
         // Slid in from off the bottom of the screen, at full opacity the whole way.
         //
@@ -183,50 +183,251 @@ struct ProfileCard: View {
 
     /// Turning the card by hand.
     ///
-    /// The angle follows the finger while it is down, and on release the card carries on
-    /// from wherever the flick was heading — `predictedEndTranslation` is what makes a
-    /// hard swipe spin through several turns rather than stopping dead where it was let
-    /// go. Whatever that comes to is rounded to the nearest half turn, so the card
-    /// always settles with a face out and never edge-on.
+    /// The angle follows the finger while it is down, and letting go settles it one way
+    /// or the other: over to the next face if the drag went far enough or was quick
+    /// enough to mean it, back where it was if not. Never more than one turn, whatever
+    /// the flick — a card that spins three times off a hard swipe is a toy, and the
+    /// finger can only carry it as far as flat anyway.
     private static let degreesPerPoint: Double = 0.9
+    /// How far the card has to be carried, in degrees, before letting go finishes the
+    /// turn rather than undoing it.
+    private static let commit: Double = 45
+    /// How far a quick flick would have carried it, in degrees, to count the same.
+    private static let flick: Double = 90
 
     private var spin: some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
-                dragAngle = value.translation.width * Self.degreesPerPoint
+                dragAngle = min(180, max(-180, value.translation.width * Self.degreesPerPoint))
             }
             .onEnded { value in
-                let dragged = value.translation.width * Self.degreesPerPoint
+                let dragged = min(180, max(-180, value.translation.width * Self.degreesPerPoint))
                 let predicted = value.predictedEndTranslation.width * Self.degreesPerPoint
-                let target = ((angle + predicted) / 180).rounded() * 180
+                let turns = abs(dragged) > Self.commit || abs(predicted) > Self.flick
+                let target = turns ? angle + (dragged < 0 ? -180 : 180) : angle
                 // Fold the drag into the settled angle before animating. Zeroing
                 // `dragAngle` on its own puts the card back where the finger picked it
-                // up, and the animation then has to travel the whole way from there —
-                // which is the full spin you get after letting go a degree short of
-                // the turn. Moving the same amount out of one and into the other leaves
-                // the card exactly where it is, with nothing left to undo.
+                // up, and the animation then has to travel the whole way from there.
+                // Moving the same amount out of one and into the other leaves the card
+                // exactly where it is, with nothing left to undo.
                 angle += dragged
                 dragAngle = 0
+                if turns { Haptics.cardTurned() }
                 withAnimation(Self.turn) { angle = target }
             }
     }
 
     private func flip() {
+        Haptics.cardTurned()
         withAnimation(Self.turn) { angle += 180 }
     }
 
-    /// One half-turn of the card, with each face's own rotation and its own visibility
-    /// read off the same interpolated angle.
+    /// How thick the card is, in points. A face rotated in SwiftUI is a plane: turn it
+    /// edge-on and it is gone. A card is not — it has an edge, and the edge is what you
+    /// see at the quarter turn.
+    private static let thickness: CGFloat = 8
+    /// How far the middle of the edge stands proud of the faces. The profile is a
+    /// curve rather than a right angle — an iPhone 6 edge, not a playing card's — so
+    /// the edge is widest at its middle and pulls in to meet each face. Small: head-on
+    /// this is the sliver of edge you see around a rounded phone, not a border.
+    private static let bulge: CGFloat = 1
+    /// How finely the edge is built: bands round its curved profile, and points along
+    /// each corner's arc. Across the bands the shading is a gradient, so few are
+    /// needed; along the arc it is flat per segment, so the segments have to be short
+    /// enough — a couple of points each — that the steps between them are under the
+    /// eye's threshold.
+    private static let bands = 6
+    private static let arcPoints = 22
+
+    /// The card's own projection: one matrix everything is drawn through.
     ///
-    /// `Animatable` is the whole point: without it SwiftUI hands this the start and end
-    /// angles only, and any opacity worked out from them switches on a schedule of its
-    /// own rather than at the moment the card is actually edge-on. With it, `body` runs
-    /// on every frame of the turn with the angle the card is really at.
-    private struct Flip: ViewModifier, Animatable {
+    /// Rolled by hand rather than taken from `rotation3DEffect`, because the edge is
+    /// drawn point by point and has to land exactly where the faces do, and the only
+    /// way to be sure two things agree about where a corner is, is to put them through
+    /// the same numbers. Card space has its origin at the centre, x to the right, y
+    /// down, z towards the eye; a positive angle turns the right-hand edge away. Row
+    /// vectors, Core Animation's way round.
+    private static func projection(angle: Double) -> CATransform3D {
+        let turned = angle * .pi / 180
+        let c = CGFloat(cos(turned)), s = CGFloat(sin(turned))
+        var m = CATransform3DIdentity
+        m.m11 = c; m.m13 = -s; m.m14 = s / eye
+        m.m31 = s; m.m33 = c;  m.m34 = -c / eye
+        return m
+    }
+
+    /// Where a point in card space lands, relative to the card's centre.
+    private static func project(_ x: CGFloat, _ y: CGFloat, _ z: CGFloat,
+                                through m: CATransform3D) -> CGPoint {
+        let px = x * m.m11 + y * m.m21 + z * m.m31 + m.m41
+        let py = x * m.m12 + y * m.m22 + z * m.m32 + m.m42
+        let w  = x * m.m14 + y * m.m24 + z * m.m34 + m.m44
+        return CGPoint(x: px / w, y: py / w)
+    }
+
+    /// The projection for one face's view, whose own coordinates start at its top-left
+    /// corner. The back is mirrored before it goes through, so it reads the right way
+    /// round when the card is turned over, and each face sits half the thickness from
+    /// the centre plane.
+    private static func faceTransform(angle: Double, isBack: Bool, size: CGSize)
+        -> ProjectionTransform {
+        var t = CATransform3DMakeTranslation(-size.width / 2, -size.height / 2, 0)
+        if isBack { t = CATransform3DConcat(t, CATransform3DMakeScale(-1, 1, 1)) }
+        t = CATransform3DConcat(t, CATransform3DMakeTranslation(0, 0, isBack ? -thickness / 2
+                                                                            :  thickness / 2))
+        t = CATransform3DConcat(t, projection(angle: angle))
+        t = CATransform3DConcat(t, CATransform3DMakeTranslation(size.width / 2, size.height / 2, 0))
+        return ProjectionTransform(t)
+    }
+
+    /// The card's outline, sampled, with the outward normal at each point: the four
+    /// corner arcs in turn, clockwise from the top-right, the straight edges implied by
+    /// the gap between one arc's end and the next one's start.
+    private static func outline(width: CGFloat, height: CGFloat, radius r: CGFloat)
+        -> [(p: CGPoint, n: CGPoint)] {
+        let cx = width / 2 - r, cy = height / 2 - r
+        let corners = [CGPoint(x: cx, y: -cy), CGPoint(x: cx, y: cy),
+                       CGPoint(x: -cx, y: cy), CGPoint(x: -cx, y: -cy)]
+        var out: [(p: CGPoint, n: CGPoint)] = []
+        for (q, corner) in corners.enumerated() {
+            for i in 0...arcPoints {
+                let quarter = Double.pi / 2
+                let start = -quarter + Double(q) * quarter
+                let a = start + quarter * Double(i) / Double(arcPoints)
+                let n = CGPoint(x: CGFloat(cos(a)), y: CGFloat(sin(a)))
+                out.append((CGPoint(x: corner.x + r * n.x, y: corner.y + r * n.y), n))
+            }
+        }
+        return out
+    }
+
+    /// Where the light is, and the half-vector for its glint. From above, a little to
+    /// the left, and in front — the same corner the card's own bevel says it is in.
+    private static let light: SIMD3<Double> = simd_normalize(.init(-0.35, -0.75, 0.55))
+    private static let glint: SIMD3<Double> = simd_normalize(light + .init(0, 0, 1))
+
+    /// The edge, drawn.
+    ///
+    /// A small mesh: the outline is swept round the curved profile in `bands` rings,
+    /// each ring a little further through the thickness and a little further out from
+    /// the centre plane, and every quad between two rings is projected and filled on
+    /// its own. Each is shaded with a gradient from the grey its inner ring wants to
+    /// the grey its outer ring wants, worked out from where the surface points there —
+    /// dark facing away from the light, bright facing it, brighter where it catches the
+    /// glint — so neighbouring bands meet at the same colour and the profile reads as
+    /// one curve rather than six strips.
+    ///
+    /// Painted far to near, nothing left out. Dropping the quads that face away was
+    /// the first version, and it was wrong at the corners: a quad's normal and its
+    /// projected shape disagree there about which way it faces, and a quad missing
+    /// from the rim is a hole you see the page through. Painting all of them in depth
+    /// order and letting the near ones cover the far ones is what a solid does.
+    ///
+    /// Filled without antialiasing, inside a clip that has it. Antialiased fills that
+    /// share an edge each leave half a pixel of whatever is under them showing along
+    /// it, and on a hundred quads that is a hundred hairlines — the seams. Aliasing
+    /// the quads and antialiasing the one path they add up to gives a solid rim with
+    /// a soft outer edge.
+    private static func drawEdge(in ctx: inout GraphicsContext, size: CGSize,
+                                 width: CGFloat, angle: Double) {
+        let m = projection(angle: angle)
+        let centre = CGPoint(x: size.width / 2, y: size.height / 2)
+        let half = thickness / 2
+        let turned = angle * .pi / 180
+        let c = cos(turned), s = sin(turned)
+
+        // The rings, projected. Ring 0 is the back face's outline, the last the front's.
+        var rings: [[CGPoint]] = []
+        var depths: [CGFloat] = []
+        var profiles: [(out: Double, fore: Double)] = []
+        for k in 0...bands {
+            let phi = .pi * Double(k) / Double(bands)
+            let stand = bulge * CGFloat(sin(phi))
+            let z = -half * CGFloat(cos(phi))
+            depths.append(z)
+            let along = hypot(half * sin(phi), bulge * cos(phi))
+            profiles.append((half * sin(phi) / along, -bulge * cos(phi) / along))
+            rings.append(outline(width: width + 2 * stand, height: cardHeight + 2 * stand,
+                                 radius: radius + stand).map {
+                let q = project($0.p.x, $0.p.y, z, through: m)
+                return CGPoint(x: q.x + centre.x, y: q.y + centre.y)
+            })
+        }
+        let flat = outline(width: width, height: cardHeight, radius: radius)
+        let count = flat.count
+
+        /// The grey the surface is at one ring, along one segment of the outline.
+        func level(ring k: Int, segment i: Int) -> Double {
+            let j = (i + 1) % count
+            var n = SIMD3<Double>(flat[i].n.x + flat[j].n.x, flat[i].n.y + flat[j].n.y, 0)
+            n = simd_normalize(n) * profiles[k].out + .init(0, 0, profiles[k].fore)
+            // Turned with the card.
+            let r = SIMD3<Double>(n.x * c + n.z * s, n.y, -n.x * s + n.z * c)
+            let diffuse = max(0, simd_dot(r, light))
+            let shine = pow(max(0, simd_dot(r, glint)), 14)
+            return 0.10 + 0.26 * diffuse + 0.18 * shine
+        }
+
+        var silhouette = Path()
+        var quads: [(path: Path, from: CGPoint, to: CGPoint,
+                     inner: Double, outer: Double, depth: Double)] = []
+        for k in 0..<bands {
+            for i in 0..<count {
+                let j = (i + 1) % count
+                let a = rings[k][i], b = rings[k][j], d = rings[k + 1][j], e = rings[k + 1][i]
+                let quad = polygon([a, b, d, e])
+                silhouette.addPath(quad)
+                // How near the eye the middle of this quad is, once turned.
+                let x = (flat[i].p.x + flat[j].p.x) / 2
+                let z = (depths[k] + depths[k + 1]) / 2
+                let depth = -Double(x) * s + Double(z) * c
+                quads.append((quad,
+                              CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2),
+                              CGPoint(x: (d.x + e.x) / 2, y: (d.y + e.y) / 2),
+                              level(ring: k, segment: i), level(ring: k + 1, segment: i),
+                              depth))
+            }
+        }
+        quads.sort { $0.depth < $1.depth }
+
+        // The near face, as a flat dark backing under the real one — so the last few
+        // degrees of its fade go to card colour rather than to the page.
+        let near = polygon(c >= 0 ? rings[bands] : rings[0])
+        silhouette.addPath(near)
+
+        ctx.clip(to: silhouette)
+        let hard = FillStyle(antialiased: false)
+        for quad in quads {
+            ctx.fill(quad.path,
+                     with: .linearGradient(Gradient(colors: [Color(white: quad.inner),
+                                                             Color(white: quad.outer)]),
+                                           startPoint: quad.from, endPoint: quad.to),
+                     style: hard)
+        }
+        ctx.fill(near, with: .color(Color(white: 0.08)), style: hard)
+    }
+
+    /// A closed path through the points, wound the same way whichever way they came:
+    /// the silhouette is the union of every quad under the nonzero rule, and two quads
+    /// wound opposite ways would cancel where they overlap.
+    private static func polygon(_ pts: [CGPoint]) -> Path {
+        var area: CGFloat = 0
+        for i in pts.indices {
+            let a = pts[i], b = pts[(i + 1) % pts.count]
+            area += a.x * b.y - b.x * a.y
+        }
+        var path = Path()
+        path.addLines(area < 0 ? pts.reversed() : pts)
+        path.closeSubpath()
+        return path
+    }
+
+    /// The whole card as a solid: the edge drawn underneath, the two faces projected
+    /// over it, all through the one matrix for the one angle. Animatable so the edge
+    /// and the faces are worked out from the angle the card is really at, every frame.
+    private struct Slab<Back: View>: ViewModifier, Animatable {
         var angle: Double
-        /// The back is the same card half a turn round, so it faces out exactly when
-        /// the front does not.
-        let isBack: Bool
+        let back: Back
 
         var animatableData: Double {
             get { angle }
@@ -234,26 +435,45 @@ struct ProfileCard: View {
         }
 
         func body(content: Content) -> some View {
+            GeometryReader { geo in
+                let size = CGSize(width: min(360, geo.size.width), height: ProfileCard.cardHeight)
+                ZStack {
+                    Canvas { ctx, canvas in
+                        ProfileCard.drawEdge(in: &ctx, size: canvas, width: size.width, angle: angle)
+                    }
+                    .allowsHitTesting(false)
+
+                    content
+                        .modifier(Flip(angle: angle, isBack: false, size: size))
+                    back
+                        .modifier(Flip(angle: angle, isBack: true, size: size))
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+        }
+    }
+
+    /// One face, put through the card's projection, and hidden once it is turned away.
+    private struct Flip: ViewModifier {
+        let angle: Double
+        let isBack: Bool
+        let size: CGSize
+
+        func body(content: Content) -> some View {
             content
                 .opacity(opacity)
-                .rotation3DEffect(.degrees(isBack ? angle + 180 : angle),
-                                  axis: (x: 0, y: 1, z: 0),
-                                  perspective: ProfileCard.perspective)
+                .projectionEffect(ProfileCard.faceTransform(angle: angle, isBack: isBack, size: size))
         }
 
-        /// Out before the card is edge-on rather than at the instant it is.
-        ///
-        /// A hard cut exactly at the quarter turn is correct and still reads as a
-        /// flicker: the last few degrees before it are a bright sliver of type that
-        /// vanishes rather than turns away. Fading it over the last thirty degrees
-        /// means the face is already gone by the time the card is side-on, and what
-        /// comes round is the other side arriving rather than this one leaving.
+        /// Out just before the card is edge-on rather than at the instant it is — only
+        /// the last few degrees, enough to keep the final frame from being a cut. The
+        /// long fade this used to be was covering for the card having no edge.
         private var opacity: Double {
             let turned = ((angle.truncatingRemainder(dividingBy: 360)) + 360)
                 .truncatingRemainder(dividingBy: 360)
             // How far this face is from square-on to the viewer, 0…180.
             let away = isBack ? abs(180 - turned) : min(turned, 360 - turned)
-            return max(0, min(1, (90 - away) / 30))
+            return max(0, min(1, (90 - away) / 6))
         }
     }
 
@@ -272,8 +492,10 @@ struct ProfileCard: View {
         .padding(.bottom, 18)
         .frame(maxWidth: 360)
         .frame(height: Self.cardHeight, alignment: .top)
-        .background { panel }
-        .shadow(color: .black.opacity(0.6), radius: 34, y: 16)
+        // The rank colour is on the front only. It is the light behind the grade, and
+        // the back has no grade — the same wash under a table of numbers is just a
+        // tinted panel.
+        .background { panel(lit: side == .front) }
     }
 
     /// The card stock: dark grey lit the same way the grade is.
@@ -364,31 +586,27 @@ struct ProfileCard: View {
     /// card version is the better one if the page ever loses its own.
     private static let showsGlow = true
 
-    /// The rank colour washed down the card from its top edge.
+    /// The rank colour rising up the card from the middle of its foot.
     ///
-    /// Off the top rather than the foot, so it runs the same way the light on the card
-    /// does — the bright corner is up there, and a glow rising from the bottom would be
-    /// a second source arguing with it. It also puts the colour behind the grade, which
-    /// is the thing the colour is about.
+    /// It used to come off the top-left, behind the grade. Moved to the bottom so the
+    /// grade and the chart sit on dark stock and the colour is what they stand on — a
+    /// light under the card rather than one shone at it — and centred so it does not
+    /// lean either way.
     private var glow: some View {
         EllipticalGradient(
             colors: [glowTint.opacity(0.34),
                      glowTint.opacity(0.11),
                      .clear],
-            // Off-centre to the left, roughly where the grade sits. The light then
-            // reads as coming off the one bright thing on the card rather than off the
-            // top edge in general — and it falls across the chart from that side, which
-            // is the same direction the lit corner says the light is in.
-            center: UnitPoint(x: 0.27, y: 0.0),
+            center: UnitPoint(x: 0.5, y: 1.0),
             startRadiusFraction: 0,
             endRadiusFraction: 0.78)
-            // Stretched a little wide and pulled in vertically, anchored to the top.
+            // Stretched a little wide and pulled in vertically, anchored to the bottom.
             // An ellipse fitted to the card is taller than it is broad, so it comes off
-            // the top as a narrow cone down the middle — a spotlight pointed at the card
+            // the foot as a narrow cone up the middle — a spotlight pointed at the card
             // rather than light lying on it. Only a little wider, though: stretched far
             // enough that the curve leaves the frame, the taper goes with it and what is
-            // left is a rectangle of colour with a soft bottom edge.
-            .scaleEffect(x: 1.35, y: 0.82, anchor: .top)
+            // left is a rectangle of colour with a soft top edge.
+            .scaleEffect(x: 1.35, y: 0.82, anchor: .bottom)
             .blendMode(.plusLighter)
             .allowsHitTesting(false)
     }
@@ -396,11 +614,20 @@ struct ProfileCard: View {
     /// The rank colour the card is lit in.
     private var glowTint: Color { ProfileView.rankTint }
 
-    private var panel: some View {
+    /// The back is the card's own grey as metal: the same ramp the grade is set in —
+    /// lifted towards white at the top, let down towards black at the bottom — run
+    /// over the stock's colour instead of a rank's, with a little of the flake so the
+    /// surface has a grain. Brushed lines were tried and read as a texture laid on; a
+    /// rank-coloured plate was tried and was a different card. This is the same card,
+    /// with the light on it the way it is on the number.
+    private static let backMetal = LinearGradient.metal(Color(white: 0.09))
+
+    private func panel(lit: Bool) -> some View {
         RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
-            .fill(Self.fill)
+            .fill(lit ? AnyShapeStyle(Self.fill) : AnyShapeStyle(Self.backMetal))
+            .flake(lit ? 0 : 0.35)
             .overlay {
-                if Self.showsGlow {
+                if Self.showsGlow && lit {
                     glow.clipShape(.rect(cornerRadius: Self.radius, style: .continuous))
                 }
             }

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The private CloudKit database behind SwiftData's sync. Sessions, attempts,
+	     climbs and notes ride in it; the attempt videos do not — they are files in
+	     Application Support that the store only names, so they stay on the phone. -->
+	<key>com.apple.developer.icloud-container-identifiers</key>
+	<array>
+		<string>iCloud.com.627b8d.Crux</string>
+	</array>
+	<key>com.apple.developer.icloud-services</key>
+	<array>
+		<string>CloudKit</string>
+	</array>
+	<!-- Sync is push-driven: CloudKit wakes the app with a silent notification when
+	     another device writes. `development` matches the debug builds reinstall.sh
+	     makes; a release build needs `production`. -->
+	<key>aps-environment</key>
+	<string>development</string>
+</dict>
+</plist>

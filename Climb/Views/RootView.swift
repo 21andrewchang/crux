@@ -3,9 +3,8 @@ import PostHog
 import SwiftData
 import UIKit
 
-/// What the app opens on. First run walks quiz → paywall → tutorial, and the notes
-/// list is on the far side of all three: nothing about the app proper is reachable
-/// until the paywall is answered.
+/// What the app opens on. First run walks the slideshow, the quiz and the profile;
+/// the notes list is on the far side of them.
 struct RootView: View {
     @Environment(\.modelContext) private var modelContext
     @State private var onboarding = Onboarding.shared
@@ -23,9 +22,6 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.25), value: onboarding.hasSeenIntro)
         .animation(.easeInOut(duration: 0.25), value: onboarding.phase)
-        // The goal note exists from the first launch onward, whatever phase this one
-        // opens in: onboarding writes into it before the list is ever reached.
-        .task { Goals.seedIfNeeded(into: modelContext) }
         // What the App Store says is owned, asked for once at launch and then listened
         // for. Both halves matter: without the refresh a subscriber is locked out of
         // their own sessions until they buy again, and without the listener a lapsed
@@ -68,10 +64,6 @@ struct RootView: View {
             // nothing behind it at this point in the flow, and nothing behind it
             // is the point — it is the only way on.
             PaywallView(onPurchase: finishPaywall)
-        case .tutorial:
-            // The walkthrough is the seeded note itself, opened on its own — there
-            // is no list behind it to go back to.
-            TutorialHost()
         case .done:
             // The wall is the door to the app, not a screen at the end of
             // onboarding: a subscription that lapses, is refunded, or was never
@@ -98,65 +90,6 @@ struct RootView: View {
             return
         }
         onboarding.reset()
-    }
-}
-
-/// The tutorial note as the whole app: one session, no navigation out of it, with the
-/// same floating timer bar every other page gets.
-private struct TutorialHost: View {
-    @Environment(\.modelContext) private var modelContext
-    @Query private var sessions: [ClimbSession]
-    @State private var barModel = BottomBarModel()
-    @State private var onboarding = Onboarding.shared
-
-    private var note: ClimbSession? { sessions.first { $0.id == Tutorial.id } }
-
-    var body: some View {
-        NavigationStack {
-            if let note {
-                SessionDetailView(session: note, startsEditing: true, isOnboarding: true)
-                    .navigationBarBackButtonHidden()
-                    .toolbar { corners }
-            } else {
-                // The one frame before the seed lands.
-                Color.black.ignoresSafeArea()
-            }
-        }
-        .task { Tutorial.seedIfNeeded(into: modelContext) }
-        .bottomBarHost(barModel)
-    }
-
-    /// One corner, not two. The walkthrough now comes after the money rather than
-    /// before it, and there is nowhere behind it worth offering: the quiz has been
-    /// answered and the subscription has been bought, so a back button here would walk
-    /// somebody who has just paid into re-answering how tall they are.
-    ///
-    /// The way out is always there — Skip before the walkthrough has been worked
-    /// through, Done once it has — so the wording is the only thing the note's state
-    /// moves, never whether the button is there at all.
-    @ToolbarContentBuilder
-    private var corners: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            let complete = onboarding.tutorialComplete
-            Button(complete ? "Done" : "Skip Tutorial") { leave() }
-                .fontWeight(complete ? .semibold : .regular)
-        }
-    }
-
-    /// Out into the app, which is what was just bought. A note that is still the first
-    /// responder still has the keyboard up under it, and nothing takes it away on its
-    /// own, so it is handed back here on the way out.
-    private func leave() {
-        dismissKeyboard()
-        onboarding.leaveTutorial()
-    }
-
-    /// The way out of the walkthrough does not take the note's keyboard with it unless
-    /// it is told to, and the session list would otherwise open sharing the screen with
-    /// a keyboard belonging to a note that is no longer on it.
-    private func dismissKeyboard() {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
-                                        to: nil, from: nil, for: nil)
     }
 }
 

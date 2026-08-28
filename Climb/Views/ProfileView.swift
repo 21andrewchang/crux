@@ -129,7 +129,6 @@ struct ProfileView: View {
 
     @State private var onboarding = Onboarding.shared
     @Query private var allSessions: [ClimbSession]
-    @Query private var allClimbs: [Climb]
     @Query private var allAttempts: [Attempt]
     /// Whether the empty chart — rings, spokes, and the green core that is about to be
     /// pushed out into a shape — has come up yet.
@@ -249,6 +248,9 @@ struct ProfileView: View {
 
             chart
                 .frame(height: Self.chartHeight)
+                // A breath between the number and the shape, now the card is tall
+                // enough to afford one.
+                .padding(.top, 28)
 
             Spacer(minLength: 0)
         }
@@ -257,46 +259,23 @@ struct ProfileView: View {
         .padding(.top, -30)
     }
 
-    private var reviewBack: some View {
-        VStack(spacing: 14) {
-            info
-            tally
-        }
-        .padding(.vertical, 6)
-    }
-
-    /// What the account has in it, as four numbers.
+    /// The card's back: the mark, and nothing else.
     ///
-    /// On the back with the quiz's answers rather than on the front with the shape,
-    /// because these are the only things on the card that move: the shape is what you
-    /// said you were when you arrived, and this is what you have done since. Two rows
-    /// of two, so the pairs read across — what you logged, and what you filmed.
-    private var tally: some View {
-        // The seeded goal note is a page of the app rather than a session, and a
-        // deleted attempt is not one either.
-        let sessions = allSessions.filter { $0.id != Goals.id && $0.id != Tutorial.id }.count
-        let live = allAttempts.filter { $0.deletedAt == nil }
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 6) {
-                Image(systemName: "chart.bar.fill")
-                    .font(.system(size: 11))
-                Text("Logged")
-                    .font(.footnote.weight(.semibold))
+    /// Every attempt at putting information here — sessions and height as a table,
+    /// the goal shape as a second chart — either looked like a settings page or like
+    /// the front again. The back of a card is not a second page; it is the side that
+    /// says whose card it is. So: the logo, centred, in the same metal the rank badges
+    /// are drawn in, on empty stock.
+    private var reviewBack: some View {
+        CruxMark()
+            .fill(.metal(Color.paper))
+            .overlay {
+                CruxMark()
+                    .stroke(Color.white.opacity(0.5), lineWidth: 1)
             }
-            .foregroundStyle(Color.paper.opacity(0.4))
-
-            HStack(alignment: .top, spacing: 16) {
-                column([Stat(label: "Sessions", value: "\(sessions)"),
-                        Stat(label: "Climbs", value: "\(allClimbs.count)")])
-                column([Stat(label: "Clips", value: "\(live.filter { $0.videoFilename != nil }.count)"),
-                        Stat(label: "Attempts", value: "\(live.count)")])
-            }
-        }
-        // No panel of its own. On the card these sit on glass, and a grey box inside
-        // a glass one is a second card where there is only one thing — the glass is
-        // already the edge, so drawing another inside it just makes the page busier.
-        .padding(.horizontal, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(width: 88, height: 88)
+            .shadow(color: .black.opacity(0.45), radius: 12, y: 5)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var salesColumn: some View {
@@ -619,8 +598,15 @@ struct ProfileView: View {
     /// scaled down to fit when the V11 turns up, and nothing on the line changes size
     /// once it is up. "V11" is half again as wide as "V5"; letting each find its own
     /// size was what made the pair look like two different fonts.
+    ///
+    /// Smaller on the card than on the wall. There the number is alone on a screen and
+    /// is the size it is so it can be read across a room; on a card a few inches wide it
+    /// is one of three things, and at wall size it was shouldering the chart off the
+    /// panel.
     private var gradeSize: CGFloat {
-        max(grade(for: "grade").count, grade(for: "goalGrade").count) > 2 ? 84 : 116
+        let long = max(grade(for: "grade").count, grade(for: "goalGrade").count) > 2
+        if isReview { return long ? 62 : 86 }
+        return long ? 84 : 116
     }
 
     /// How much room outside the rings the axis labels need — two lines of text either
@@ -659,10 +645,14 @@ struct ProfileView: View {
 
     /// The same rank colour, off the answers on file rather than off an instance — so
     /// anything drawing around the profile can be lit in it without building the view.
-    static var rankTint: Color {
+    static var rankTint: Color { rankTier.color }
+
+    /// The tier the saved grade sits in, for anything outside this view that wants
+    /// to be made of the same thing the grade is.
+    static var rankTier: GradeTier {
         let measure = BodyMeasure.grade
         let answer = Onboarding.shared.answers["grade"] ?? measure.answer(metric: measure.start)
-        return GradeTier.of(measure.value(from: answer)).color
+        return GradeTier.of(measure.value(from: answer))
     }
 
     /// The dream's, likewise — which is what makes the goal grade's own tier the thing
@@ -829,19 +819,27 @@ struct ProfileView: View {
                              value: scale.unit.isEmpty ? shown : "\(shown) \(scale.unit)"))
         }
 
-        func tapped(_ key: String, _ label: String) {
-            guard let saved = answers[key], !saved.isEmpty else { return }
-            rows.append(Stat(label: label, value: saved))
-        }
-
         ruler("height", "Height", .height)
-        ruler("weight", "Weight", .weight)
         ruler("apeIndex", "Ape index", .apeIndex)
-        ruler("pullUps", "Pull-ups", .pullUps)
-        // What goes on top of a bodyweight pull-up, which is the most anybody pulls —
-        // "added" said what it was and "max" says what it means.
-        ruler("pullUpMax", "Max", .pullUpMax)
-        tapped("hang", "Hang")
+        // Weight and the hang are off the card. Weight drifts, and is the one number
+        // nobody wants on a thing they hand to a friend; the hang is a sentence, and
+        // a sentence in a row of numbers is the widest cell by half.
+        //
+        // The two pull-up answers are one stat: how many, and what was on top of
+        // bodyweight for the hardest one — "12 · +20 kg". Two cells for one exercise
+        // was the card saying the same thing twice.
+        if let count = answers["pullUps"] {
+            let pulls = BodyMeasure.pullUps.scale
+            var value = pulls.text(pulls.fromMetric(BodyMeasure.pullUps.value(from: count)))
+            if let added = answers["pullUpMax"] {
+                let scale = BodyMeasure.pullUpMax.scale
+                let extra = scale.fromMetric(BodyMeasure.pullUpMax.value(from: added))
+                if extra > 0 {
+                    value += " · +\(scale.text(extra)) \(scale.unit)"
+                }
+            }
+            rows.append(Stat(label: "Pull-ups", value: value))
+        }
         return rows
     }
 

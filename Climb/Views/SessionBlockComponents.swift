@@ -50,7 +50,7 @@ struct AttemptRowRepresentable: UIViewRepresentable {
     }
 
     /// The row's own height, the same one the attachment reports to TextKit.
-    static var height: CGFloat { AttemptAttachment.rowHeight }
+    static var height: CGFloat { AttemptRowView.rowHeight }
 }
 
 /// The fold chevron — the fragments' own image, not a SwiftUI symbol sized to look
@@ -95,6 +95,41 @@ struct HeadingCountView: View {
     }
 }
 
+/// What a card looks like once it is off the page and in your finger.
+///
+/// A small capsule rather than the row itself. A drag preview is snapshotted out of
+/// the layout, and the two cards that move — a go and a focus — are both built out of
+/// UIKit views that do not survive that trip intact; the go's is a whole
+/// `AttemptRowView` with a thumbnail in it. What you need to see while your finger is
+/// down is *which thing you picked up*, and one line says that at a size you can see
+/// the page around.
+struct DragLiftView: View {
+    let text: String
+    let icon: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+            Text(text)
+                .font(.system(size: 15, weight: .medium))
+                .lineLimit(1)
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        // Grey too, for the same reason: what is in your finger already has a colour of
+        // its own — the climb's tape, the focus's mark — and a coloured ground under it
+        // is a second one competing with the thing it is carrying.
+        .background(
+            Capsule()
+                .fill(Color.raise)
+                .overlay(Capsule().stroke(Color.hairline, lineWidth: 1))
+        )
+    }
+}
+
 /// A climb heading: the dot on the page's own left edge, the name a step past it in
 /// the climb's colour, then the count and the chevron at the trailing edge.
 ///
@@ -109,6 +144,9 @@ struct ClimbHeadingView: View {
     /// Which heading holds the keyboard — a climb's name is edited in place now, the
     /// same way a section's always was.
     @Binding var focus: UUID?
+    /// Whether a focus is being held over this row right now — the row it would join
+    /// if the finger came up here.
+    var isDropTarget: Bool = false
     let onRecord: () -> Void
     let onToggleFold: () -> Void
     let onDelete: () -> Void
@@ -139,12 +177,12 @@ struct ClimbHeadingView: View {
         HStack(alignment: .center, spacing: 0) {
             Circle()
                 .fill(dotTint)
-                .frame(width: ClimbHeaderLayoutFragment.dotSide,
-                       height: ClimbHeaderLayoutFragment.dotSide)
-                .padding(.leading, ClimbHeaderLayoutFragment.dotLead)
-                .padding(.trailing, ClimbHeaderLayoutFragment.dotGutter
-                         - ClimbHeaderLayoutFragment.dotSide
-                         - ClimbHeaderLayoutFragment.dotLead)
+                .frame(width: ClimbDot.side,
+                       height: ClimbDot.side)
+                .padding(.leading, ClimbDot.lead)
+                .padding(.trailing, ClimbDot.gutter
+                         - ClimbDot.side
+                         - ClimbDot.lead)
 
             if isEditing {
                 SizedHeadingField(text: $block.text,
@@ -178,6 +216,20 @@ struct ClimbHeadingView: View {
         //
         // Everything on this row — dot, name, count, chevron — describes the same
         // thing, so the whole of it does the same thing.
+        // A grey ground under the name, not a coloured one. The page keeps its one
+        // colour for the thing you are about to act on, and a row lighting up under a
+        // finger is the page answering a gesture already in progress — it needs to be
+        // unmistakable, not loud.
+        //
+        // Behind the row rather than around it, and taller than the line, so the name
+        // stays put: a target that pushes the page about is a target you have to chase.
+        .background {
+            RoundedRectangle(cornerRadius: AttemptRowView.cardRadius, style: .continuous)
+                .fill(Color.white.opacity(isDropTarget ? 0.10 : 0))
+                .padding(.vertical, -6)
+                .padding(.horizontal, -8)
+        }
+        .animation(.easeOut(duration: 0.12), value: isDropTarget)
         .contentShape(Rectangle())
         .onTapGesture { if !isEditing { onToggleFold() } }
         // And press and hold anywhere on it for the rest. Recording used to have a plus
@@ -211,11 +263,17 @@ struct SectionHeadingView: View {
     /// Which heading holds the keyboard, so a section just added opens ready to name.
     @Binding var focus: UUID?
     let onToggleFold: () -> Void
+    /// Takes the folder off the page and leaves its climbs where it stood. Never a
+    /// delete: a folder is a grouping, not a thing with recordings of its own, so the
+    /// most you can want is for the grouping to stop — and nothing is lost doing it,
+    /// so nothing has to be confirmed. Reached the two ways a climb's menu is: press
+    /// and hold, or backspace on an empty name.
+    let onUngroup: () -> Void
 
     /// The climb heading's own dot, at its own size. These stand for those rows, so
     /// they are the same mark rather than a smaller echo of it — a shut section reads
     /// as the climbs under it having stacked up onto one line.
-    private static let dotSide = ClimbHeaderLayoutFragment.dotSide
+    private static let dotSide = ClimbDot.side
     private static let dotGap: CGFloat = 6
 
     /// Past this the strip stops being readable and starts being a bar. A section with
@@ -250,7 +308,12 @@ struct SectionHeadingView: View {
                               ink: Color.paper,
                               focus: $focus,
                               id: block.id,
-                              onCommit: commit)
+                              onCommit: commit,
+                              // Backspace on a name already emptied: the folder was a
+                              // mistake, and takes itself back — the same answer a
+                              // draft gives, rather than sitting there as "New Folder".
+                              // Its climbs, if any, stay on the page.
+                              onDeleteWhenEmpty: onUngroup)
 
             // The dots and the chevron travel together in their own row, at zero
             // spacing: the outer stack's gap is the one step after the name, and if
@@ -273,6 +336,12 @@ struct SectionHeadingView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: onToggleFold)
+        // Press and hold for the rest, the same menu a climb has. The name is a live
+        // field, so a hold on the letters themselves is the keyboard's; the row past
+        // them — dots, chevron, the empty run to the edge — is where the menu is.
+        .contextMenu {
+            Button("Ungroup", systemImage: "folder.badge.minus", action: onUngroup)
+        }
     }
 
     /// What a shut section says instead of its climbs: one dot each, in their colours,
@@ -337,11 +406,11 @@ struct ClipLineView: View {
                         Color.clear
                     }
                 }
-                .frame(width: BookmarkLayoutFragment.iconSize.width, alignment: .leading)
-                .padding(.leading, AttemptRowView.glyphLeading + BookmarkLayoutFragment.iconLead)
+                .frame(width: NoteMark.iconSize.width, alignment: .leading)
+                .padding(.leading, AttemptRowView.glyphLeading + NoteMark.iconLead)
                 .padding(.trailing, NoteDocument.bookmarkGutter
-                         - BookmarkLayoutFragment.iconLead
-                         - BookmarkLayoutFragment.iconSize.width)
+                         - NoteMark.iconLead
+                         - NoteMark.iconSize.width)
 
                 Text(text)
                     .font(Font(NoteDocument.quoteFont))
@@ -361,7 +430,7 @@ struct ClipLineView: View {
             }
             .padding(.trailing, AttemptRowView.cardPadding)
             .padding(.vertical, 4)
-            .padding(.bottom, isLast ? BookmarkLayoutFragment.cardBottomPadding : 0)
+            .padding(.bottom, isLast ? NoteMark.cardBottomPadding : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 UnevenRoundedRectangle(
@@ -460,14 +529,15 @@ struct AttemptBlockView: View {
 /// there is anything on the page. Committing writes the block; leaving writes nothing.
 struct DraftHeadingView: View {
     @Binding var name: String
-    let isFirst: Bool
     /// Which heading this will become. A climb draft carries the dot and the climb's
     /// font so the row you are typing into is the row you will end up with — a draft
     /// that looks like something else is a draft you have to imagine the result of.
-    var kind: NoteBlock.Kind = .section
+    var kind: NoteBlock.Kind = .folder
     @Binding var focus: UUID?
     let id: UUID
     let onCommit: (String) -> Void
+    /// Backspace with nothing typed: the row was a mistake, and takes itself back.
+    let onCancel: () -> Void
 
     private var isClimb: Bool { kind == .climb }
 
@@ -489,12 +559,12 @@ struct DraftHeadingView: View {
             if isClimb {
                 Circle()
                     .fill(dotTint)
-                    .frame(width: ClimbHeaderLayoutFragment.dotSide,
-                           height: ClimbHeaderLayoutFragment.dotSide)
-                    .padding(.leading, ClimbHeaderLayoutFragment.dotLead)
-                    .padding(.trailing, ClimbHeaderLayoutFragment.dotGutter
-                             - ClimbHeaderLayoutFragment.dotSide
-                             - ClimbHeaderLayoutFragment.dotLead)
+                    .frame(width: ClimbDot.side,
+                           height: ClimbDot.side)
+                    .padding(.leading, ClimbDot.lead)
+                    .padding(.trailing, ClimbDot.gutter
+                             - ClimbDot.side
+                             - ClimbDot.lead)
             }
             // Tapping away is the same answer as backing out: an unnamed draft simply
             // never becomes anything.
@@ -506,14 +576,13 @@ struct DraftHeadingView: View {
                               ink: isClimb ? ink : Color.paper,
                               focus: $focus,
                               id: id,
-                              onCommit: { onCommit(raised) })
+                              onCommit: { onCommit(raised) },
+                              onDeleteWhenEmpty: onCancel)
             Spacer(minLength: 0)
         }
-        .padding(.top, isFirst ? NoteDocument.headingSpacing
-                               : (isClimb ? NoteDocument.climbHeadingTrail
-                                          : NoteDocument.sectionHeadingLead))
-        .padding(.bottom, isClimb ? NoteDocument.climbHeadingTrail
-                                  : NoteDocument.headingSpacing)
+        // No vertical padding, like every other row on the page: the gap at a join
+        // belongs to the boundary and is dealt out by `SessionBlockView.gap`, so the
+        // draft sits exactly where the row it becomes will sit.
     }
 
     private var raised: String {
@@ -540,6 +609,7 @@ struct SizedHeadingField: View {
     @Binding var focus: UUID?
     let id: UUID
     let onCommit: () -> Void
+    var onDeleteWhenEmpty: (() -> Void)?
 
     /// "red v4" as you type it, arriving as "Red V4" — the raise the old page did in
     /// `applyStyles` on every keystroke.
@@ -579,7 +649,8 @@ struct SizedHeadingField: View {
                            focus: $focus,
                            id: id,
                            isFocused: focus == id,
-                           onCommit: onCommit)
+                           onCommit: onCommit,
+                           onDeleteWhenEmpty: onDeleteWhenEmpty)
             .frame(width: width + Self.caretRoom, height: font.lineHeight, alignment: .leading)
     }
 }
@@ -599,13 +670,60 @@ struct SizedHeadingField: View {
 struct FocusBlockView: View {
     @Bindable var block: NoteBlock
     @Binding var focus: UUID?
+    /// What the page is holding right now — written when this card is picked up. See
+    /// `Liftable`, which is the only thing that touches it.
+    @Binding var lifted: UUID?
     var onDelete: () -> Void
+    /// Takes the focus back out of the climb it is filed under. `nil` when it is
+    /// already loose on the page, which is what keeps the item off the menu.
+    var onTakeOut: (() -> Void)?
 
     /// The card's ground. Low enough to read as tint rather than as a filled button —
     /// at anything stronger the words stopped being the loudest thing on their own card.
     private static let fillAlpha: Double = 0.10
 
+    /// Whether the caret is in this card.
+    ///
+    /// The card used to be a field always, on the argument that it is made with the
+    /// caret already in it and focus handed to a view that does not exist is dropped.
+    /// That is true and it costs too much now: a `UITextField` owns every long press
+    /// that lands on the words — the loupe, the selection — and a long press is how a
+    /// focus is picked up and dropped onto a climb. So it renders as its words and
+    /// becomes a field when it is tapped, the way a climb's name does. The caret still
+    /// arrives on a focus just added: `openNewFocus` hands it over on the next turn of
+    /// the run loop, by which time the card is on screen to take it.
+    private var isEditing: Bool { focus == block.id }
+
+    /// The gestures are on the resting card only. Dragging a card you are typing into
+    /// is not a thing anyone means, and the field underneath wants its long press back
+    /// while it has the caret — that is the loupe and the selection.
+    @ViewBuilder
     var body: some View {
+        if isEditing {
+            cardBody(editing: true)
+        } else {
+            cardBody(editing: false)
+                .onTapGesture { focus = block.id }
+                // Drag and menu on the same view, in this order. They share the long
+                // press: a finger that stays put opens the menu, a finger that moves
+                // lifts the card. UIKit runs the two interactions side by side — it is
+                // how every row in Files behaves — and the pairing only works from one
+                // view, which is why neither of these is wrapped around the other.
+                .modifier(Liftable(id: block.id, lifted: $lifted) {
+                    DragLiftView(text: block.text.isEmpty ? Self.placeholder : block.text,
+                                 icon: "target",
+                                 tint: Color.focusYellow)
+                })
+                .contextMenu {
+                    if let onTakeOut {
+                        Button("Take out of climb", systemImage: "arrow.up.left", action: onTakeOut)
+                    }
+                    Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
+                }
+        }
+    }
+
+    private func cardBody(editing: Bool) -> some View {
         // Top-aligned, with the mark centred inside a box the height of the text's own
         // line. Baseline alignment looked right for two pieces of text and is wrong
         // here: a `TextField` on a vertical axis carries its own line box, so its
@@ -626,15 +744,29 @@ struct FocusBlockView: View {
             // made, and focus handed to a view that does not exist yet is simply
             // dropped. So the field is always the thing on screen, and it shows its
             // placeholder rather than being replaced by one.
-            AccessoryTextField(text: $block.text,
-                               placeholder: "What you're working on",
-                               font: NoteDocument.quoteFont,
-                               ink: Color.paper,
-                               focus: $focus,
-                               id: block.id,
-                               isFocused: focus == block.id,
-                               onCommit: commit)
-                .frame(height: NoteDocument.quoteFont.lineHeight)
+            if editing {
+                AccessoryTextField(text: $block.text,
+                                   placeholder: Self.placeholder,
+                                   font: NoteDocument.quoteFont,
+                                   ink: Color.paper,
+                                   focus: $focus,
+                                   id: block.id,
+                                   isFocused: focus == block.id,
+                                   onCommit: commit,
+                                   // Backspace on an empty focus is the same answer as
+                                   // leaving it empty, arrived at deliberately rather
+                                   // than by walking away — same result, now.
+                                   onDeleteWhenEmpty: onDelete)
+                    .frame(height: NoteDocument.quoteFont.lineHeight)
+            } else {
+                // One line, like the field it swaps with — a `UITextField` cannot wrap,
+                // so a card that wraps at rest would change height under the tap.
+                Text(block.text.isEmpty ? Self.placeholder : block.text)
+                    .font(Font(NoteDocument.quoteFont))
+                    .foregroundStyle(block.text.isEmpty ? Color.paper.opacity(0.4) : Color.paper)
+                    .lineLimit(1)
+                    .frame(height: NoteDocument.quoteFont.lineHeight, alignment: .leading)
+            }
 
             Spacer(minLength: 8)
         }
@@ -645,10 +777,9 @@ struct FocusBlockView: View {
                 .fill(Color.focusYellow.opacity(Self.fillAlpha))
         )
         .contentShape(Rectangle())
-        .contextMenu {
-            Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
-        }
     }
+
+    private static let placeholder = "What you're working on"
 
     /// An empty focus is not a focus. Backing out of one having typed nothing takes the
     /// card with it rather than leaving a blank target on the page.

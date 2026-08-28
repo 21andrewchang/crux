@@ -171,6 +171,19 @@ enum CheckIn {
             }
         }
 
+        /// How bad the day is, worst highest. Only for folding two check-ins on one
+        /// day down to one: the worse reading wins, because the point of the reading
+        /// is the load you were under and a good evening does not undo a bad morning.
+        var rank: Int {
+            switch self {
+            case .send: 0
+            case .good: 1
+            case .easy: 2
+            case .light: 3
+            case .rest: 4
+            }
+        }
+
         var advice: String {
             switch self {
             case .send: "Go at the project. This is the day you saved it for."
@@ -224,7 +237,55 @@ enum CheckIn {
                            band: .rest)
         }
 
-        let band = band(for: score)
-        return Verdict(headline: band.headline, advice: band.advice, band: band)
+        let scored = band(for: score)
+
+        // Everything the finger has left to say, now that the two answers that stop a
+        // session outright are behind us. It is asked as *pain*, and pain is not a
+        // fifth of a mood — one 0.5 divided across five questions is a rounding error,
+        // which is how four good answers and a middling finger used to come to 90 and
+        // read as "Send day — go at the project". So it is a rule rather than a term
+        // in the mean, and it has a rung for each answer: the question offers five and
+        // a verdict that spends only three of them is asking for detail it then throws
+        // away.
+        guard let ceiling = ceiling(forFinger: answers[fingers]) else {
+            return Verdict(headline: scored.headline, advice: scored.advice, band: scored)
+        }
+        // The finger only speaks when it has something worse to say than the average
+        // already did. Below these bands the card is telling you to back off anyway,
+        // in its own words, and a finger line stapled under "nothing anywhere near a
+        // limit" is the card saying the same thing twice.
+        guard ceiling.rank >= scored.rank else {
+            return Verdict(headline: scored.headline, advice: scored.advice, band: scored)
+        }
+        return Verdict(headline: ceiling.headline,
+                       advice: advice(forFinger: answers[fingers]),
+                       band: ceiling)
+    }
+
+    /// The best today is allowed to be called, given what the fingers said — or nothing
+    /// at all where they said nothing.
+    ///
+    /// Neither of these forces a rest day, and that is the point of having two of them.
+    /// A low finger on a well-slept day is a normal training day, and a card that calls
+    /// those off is a card that gets ignored on the day it matters. A medium one is not:
+    /// it is the day to climb on big holds, which is a real session and not a rest day
+    /// either.
+    private static func ceiling(forFinger answer: Int) -> Band? {
+        switch answer {
+        // Low: no limit work on anything small, but the session stands.
+        case 1: .good
+        // Medium: the fingers come off the menu. Movement, technique, big holds.
+        case 2: .easy
+        // None, and the two that were already turned away above.
+        default: nil
+        }
+    }
+
+    /// What to do about a finger that is talking but not shouting. One line per answer
+    /// rather than one per band, because the finger is the thing being spoken about.
+    private static func advice(forFinger answer: Int) -> String {
+        answer == 1
+            ? "Fingers aren't quiet. Train as planned, but nothing at a limit on small holds."
+            : "Big holds and movement. No hangboard, no small crimps, and stop if it sharpens."
     }
 }

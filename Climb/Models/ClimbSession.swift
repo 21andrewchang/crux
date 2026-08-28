@@ -41,15 +41,29 @@ final class ClimbSession {
 
     /// The note as structure rather than as prose — see `NoteBlock`.
     ///
-    /// Written alongside `bodyText`, not instead of it. The text pages above stay the
-    /// source of truth until the block editor replaces the old one, so a bad parse
-    /// costs nothing: delete the blocks and build them again.
+    /// This is the source of truth for the warm-up and the main page now: the block
+    /// editor writes here and no longer writes the text above, which stays for the two
+    /// pages that are still prose and for every note written before the tree existed.
+    /// `documentLines(for:)` is what hands a page to a reader without it having to know
+    /// which of the two it is getting.
+    ///
+    /// A page is still built from its prose the first time (`NoteBlockMigration`), and
+    /// the prose is left exactly as it was — so a bad parse costs nothing: delete the
+    /// blocks, bump the version, and read it again.
+    ///
+    /// Optional because CloudKit insists every relationship is — a non-optional
+    /// to-many is refused outright, and the store's fallback made that refusal silent.
+    /// `blockList` is what everything reads; this is only the column.
     @Relationship(deleteRule: .cascade, inverse: \NoteBlock.session)
-    var blocks: [NoteBlock] = []
+    var blocks: [NoteBlock]? = []
 
-    /// Whether `NoteBlockMigration` has read this session's pages into blocks. Set
-    /// once, so reopening a note doesn't build a second copy of its tree.
-    var didBuildBlocks: Bool = false
+    /// The blocks, as a list rather than as a maybe. Nil and empty mean the same thing
+    /// here — a note with nothing filed in it — so nothing downstream has to care.
+    var blockList: [NoteBlock] {
+        get { blocks ?? [] }
+        set { blocks = newValue }
+    }
+
 
     /// Which parser built them. Below `NoteBlockMigration.version` the tree is read
     /// again from `bodyText`, so fixing the parser fixes every note already built.
@@ -89,7 +103,14 @@ final class ClimbSession {
     var pausedSeconds: TimeInterval = 0
 
     @Relationship(deleteRule: .cascade, inverse: \Attempt.session)
-    var attempts: [Attempt] = []
+    var attempts: [Attempt]? = []
+
+    /// The goes recorded in this session. See `blockList` for why the column is
+    /// optional and this is not.
+    var attemptList: [Attempt] {
+        get { attempts ?? [] }
+        set { attempts = newValue }
+    }
 
     init(createdAt: Date = Date()) {
         self.id = UUID()
@@ -176,11 +197,11 @@ final class ClimbSession {
 
     /// The climbs this session worked, by name.
     ///
-    /// Read off the document rather than off `Attempt.climb`, because in a note written
-    /// today a climb *is* a heading and nothing else: pressing the climb button writes a
-    /// line, and the attempts under it are filed there by where they sit, not by a
-    /// relationship. `Attempt.climb` is only ever set for a climb dropped in from the
-    /// library, so counting it counted almost nothing.
+    /// A climb *is* a heading and nothing else. Pressing the climb button writes a row,
+    /// and the attempts under it are filed there by where they sit rather than by any
+    /// link — which is the whole model now that the separate `Climb` record is gone.
+    /// Two headings with the same name are the same climb; matching across sessions,
+    /// when it comes, is the same comparison run wider.
     ///
     /// Named headings only — a heading pressed and not yet typed into is a climb nobody
     /// has named, and counting it would have the number tick up on a button press. The
@@ -190,7 +211,7 @@ final class ClimbSession {
         var seen = Set<String>()
         var names: [String] = []
         for tab in NoteTab.allCases {
-            for line in text(for: tab).components(separatedBy: "\n") {
+            for line in documentLines(for: tab) {
                 guard line.hasPrefix(NoteDocument.headingMarker) else { continue }
                 let name = NoteDocument.headingName(String(line.dropFirst())
                     .replacingOccurrences(of: NoteDocument.attachmentMarker, with: ""))
@@ -198,21 +219,16 @@ final class ClimbSession {
                 names.append(name)
             }
         }
-        // A note from before headings carried its climbs as a relationship instead.
-        for climb in attempts.compactMap(\.climb)
-        where seen.insert(climb.name.lowercased()).inserted && !climb.name.isEmpty {
-            names.append(climb.name)
-        }
         return names
     }
 
     /// Attempts in the order they were recorded — the order their numbering follows.
     var orderedAttempts: [Attempt] {
-        attempts.sorted { $0.createdAt < $1.createdAt }
+        attemptList.sorted { $0.createdAt < $1.createdAt }
     }
 
     func attempt(with id: UUID) -> Attempt? {
-        attempts.first { $0.id == id }
+        attemptList.first { $0.id == id }
     }
 
     /// 1-based position used for the "Attempt 3" label on an inline row.
@@ -234,12 +250,75 @@ final class ClimbSession {
 
     /// The markers on one page, in the order they appear in its text.
     func attachmentIDs(for tab: NoteTab) -> [UUID] {
-        switch tab {
+        // A block page's rows are the markers, in the order they are drawn.
+        if tab.usesBlocks, hasBlocks(on: tab) {
+            return blockRows(on: tab).compactMap { $0.kind == .attempt ? $0.attempt?.id : nil }
+        }
+        return switch tab {
         case .checkIn: checkInIDs
         case .warmUp: warmUpIDs
         case .main: attachmentIDs
         case .review: reviewIDs
         }
+    }
+
+    // MARK: What the page says
+
+    /// One page as lines, whichever way it is stored.
+    ///
+    /// The warm-up and the main page are a tree of `NoteBlock`s now; the other two are
+    /// still prose, and so is every page of every note written before the tree existed.
+    /// Everything that *reads* a note — the climb names, the search index, the line
+    /// under the row in the list — was written against the prose and has no interest in
+    /// which of the two it is being handed.
+    ///
+    /// So the tree is rendered back into the prose's own line format rather than each
+    /// reader being taught to walk it: one heading marker per climb, one section marker
+    /// per section, one attachment marker per go. Four readers keep working, the search
+    /// parser keeps parsing, and there is one place to be wrong instead of four.
+    ///
+    /// This is the read side of a migration whose write side is already done — the
+    /// block editor stopped writing prose, and nothing moved the readers over with it,
+    /// which is why a session logged today came back with no climbs in the review, no
+    /// climb names in search, and "No additional text" under its row in the list.
+    func documentLines(for tab: NoteTab) -> [String] {
+        guard tab.usesBlocks, hasBlocks(on: tab) else {
+            return text(for: tab).components(separatedBy: "\n")
+        }
+        return blockRows(on: tab).map { block in
+            switch block.kind {
+            case .climb: NoteDocument.headingMarker + block.text
+            case .folder: NoteDocument.sectionMarker + block.text
+            // A go is a row rather than a line of writing, and the marker is what every
+            // reader counts. Its notes live on the attempt itself and are searched
+            // there, so putting them here as well would find the same words twice.
+            case .attempt: NoteDocument.attachmentMarker
+            case .prose, .focus: block.text
+            }
+        }
+    }
+
+    /// The same page as one string, for anything that wants to scan rather than walk.
+    func documentText(for tab: NoteTab) -> String {
+        documentLines(for: tab).joined(separator: "\n")
+    }
+
+    /// Whether this page has been written as a tree at all. A page with no blocks on it
+    /// falls back to its prose, which is what a note from before the tree still has.
+    private func hasBlocks(on tab: NoteTab) -> Bool {
+        blockList.contains { $0.parent == nil && $0.tab == tab }
+    }
+
+    /// One page's blocks, flattened in the order they are drawn — a heading, then
+    /// everything filed under it, then the next heading.
+    private func blockRows(on tab: NoteTab) -> [NoteBlock] {
+        func walk(_ block: NoteBlock) -> [NoteBlock] {
+            [block] + block.orderedChildren.flatMap(walk)
+        }
+        return blockList
+            .filter { $0.parent == nil && $0.tab == tab }
+            .sorted { $0.order < $1.order }
+            .flatMap(walk)
     }
 
     /// Writes a page back after an edit. The two always land together — a text and its
@@ -262,7 +341,7 @@ final class ClimbSession {
 
     /// Everything written in the note, for the list's search field.
     var searchText: String {
-        ([title] + NoteTab.allCases.map { text(for: $0) }).joined(separator: "\n")
+        ([title] + NoteTab.allCases.map { documentText(for: $0) }).joined(separator: "\n")
     }
 
     /// Lifts the title out of the body, once, for a note written before the tabs.
@@ -298,7 +377,7 @@ final class ClimbSession {
     // MARK: List row
 
     private func lines(of tab: NoteTab) -> [Substring] {
-        text(for: tab)
+        documentText(for: tab)
             .replacingOccurrences(of: NoteDocument.attachmentMarker, with: " ")
             // Heading names read like any other line; only the sentinels go.
             .replacingOccurrences(of: NoteDocument.headingMarker, with: "")
@@ -345,7 +424,7 @@ final class ClimbSession {
     /// The rest of the document, collapsed to one line for the list row.
     var previewText: String {
         if let bodyPreview { return bodyPreview }
-        return attempts.isEmpty ? "No additional text" : "\(attempts.count) attempt\(attempts.count == 1 ? "" : "s")"
+        return attemptList.isEmpty ? "No additional text" : "\(attemptList.count) attempt\(attemptList.count == 1 ? "" : "s")"
     }
 }
 

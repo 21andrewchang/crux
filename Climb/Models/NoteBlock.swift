@@ -45,17 +45,28 @@ final class NoteBlock {
     /// Cascade: a climb taken out of the note takes its attempts' blocks with it. The
     /// `Attempt` records themselves are not touched — those are deleted deliberately,
     /// through the confirmation, because a recording cannot be made again.
+    /// Optional for CloudKit's sake — see `ClimbSession.blockList`. `childList` is the
+    /// one to read.
     @Relationship(deleteRule: .cascade, inverse: \NoteBlock.parent)
-    var children: [NoteBlock] = []
+    var children: [NoteBlock]? = []
+
+    /// The children, as a list rather than as a maybe.
+    var childList: [NoteBlock] {
+        get { children ?? [] }
+        set { children = newValue }
+    }
 
     /// Set on top-level blocks only; a child reaches the session through its parent.
     var session: ClimbSession?
 
-    /// The library climb this block names, for a `.climb`. This is what makes an
-    /// attempt's climb a relationship instead of a reading of the prose above it.
-    var climb: Climb?
 
     /// The go this block stands for, for an `.attempt`.
+    ///
+    /// The inverse is `Attempt.block`, and it is not optional decoration: CloudKit
+    /// refuses a model with a one-sided relationship outright, and because the store
+    /// falls back to unsynced rather than crashing, the refusal was silent — sync was
+    /// simply never happening. Declared here, on the side that owns the edge.
+    @Relationship(inverse: \Attempt.block)
     var attempt: Attempt?
 
     init(kind: Kind, tab: NoteTab = .main, order: Int = 0, text: String = "") {
@@ -75,8 +86,12 @@ final class NoteBlock {
     /// reads without a lookup table.
     enum Kind: String {
         /// The largest break a note has — "Warmup". Holds climbs and prose.
-        case section
-        /// A problem worked. Holds attempts and prose, and points at a `Climb`.
+        ///
+        /// Stored as `"section"` on every row written before it was called a folder;
+        /// `Kind.stored(_:)` is what reads those back, so the rename cost no data.
+        case folder
+        /// A problem worked. Holds attempts and prose. A climb *is* its heading — the
+        /// name written here — and nothing else points at it.
         case climb
         /// One go, drawn as the inline row. Holds nothing.
         case attempt
@@ -88,12 +103,24 @@ final class NoteBlock {
         /// reads a kind it does not know as `.prose`, so a focus written today comes
         /// back as the line of text it says rather than as nothing at all.
         case focus
+
+        /// What was written in the column, read back under today's names.
+        ///
+        /// A folder's rows say `"section"` — that is what the kind was called when they
+        /// were written, and renaming a case does not go back and rewrite a database.
+        /// A row edited from here on stores `"folder"`; both read the same, which is the
+        /// whole job. Anything genuinely unrecognised is prose, because a block is
+        /// always *something* on the page.
+        static func stored(_ raw: String) -> Kind {
+            if let known = Kind(rawValue: raw) { return known }
+            return raw == "section" ? .folder : .prose
+        }
     }
 
     /// Unknown kinds read as prose: a block is always *something* on the page, and a
     /// paragraph is the kind that loses the least by being wrong.
     var kind: Kind {
-        get { Kind(rawValue: kindRaw) ?? .prose }
+        get { Kind.stored(kindRaw) }
         set { kindRaw = newValue.rawValue }
     }
 
@@ -103,18 +130,13 @@ final class NoteBlock {
     }
 
     /// Whether this kind can hold anything. Only the two heading kinds group.
-    var groups: Bool { kind == .section || kind == .climb }
+    var groups: Bool { kind == .folder || kind == .climb }
 
     /// The children in the order they are written, which is the order they are drawn.
     var orderedChildren: [NoteBlock] {
-        children.sorted { $0.order < $1.order }
+        childList.sorted { $0.order < $1.order }
     }
 
-    /// The climb this block is filed under: its own, if it is one, else its parent's.
-    /// What `Attempt.climb` is set from, rather than read off the note.
-    var owningClimb: Climb? {
-        kind == .climb ? climb : parent?.climb
-    }
 }
 
 extension NoteBlock {

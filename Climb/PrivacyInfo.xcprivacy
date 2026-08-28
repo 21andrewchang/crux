@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Crux does not track. Nothing here is joined to data from other companies'
+	     apps or sites, there is no ad network, no attribution SDK, and no data
+	     broker. There is also no account: nobody is ever identified, so there is
+	     nothing for a profile to be built against. -->
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+
+	<!-- Required-reason APIs this app's own code reaches for. The PostHog SDK ships
+	     its own manifest for what it does; Apple merges the two. -->
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<!-- Where the app is up to: the onboarding phase and quiz answers, whether
+			     the walkthrough has been seen, whether videos have been excluded from
+			     backup. All of it this app's own, none of it shared with anything. -->
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>CA92.1</string>
+			</array>
+		</dict>
+		<dict>
+			<!-- CACurrentMediaTime, which is mach_absolute_time underneath. Used by the
+			     rest timer and the clip scrubber to measure elapsed time inside the
+			     app, which is exactly what 35F9.1 covers. -->
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategorySystemBootTime</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>35F9.1</string>
+			</array>
+		</dict>
+	</array>
+
+	<!-- What leaves the phone. Sessions, notes, climb names, check-in answers,
+	     photos and every second of attempt video stay on the device; the video is
+	     excluded from iCloud backup as well. What is sent is product analytics,
+	     against a generated per-install id and never against a person — the app
+	     never calls identify(), so PostHog holds these as anonymous events. -->
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array>
+		<dict>
+			<!-- Which screens of the first run were reached, sessions started and
+			     deleted, attempts recorded, whether search was used. -->
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeProductInteraction</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
+			</array>
+		</dict>
+		<dict>
+			<!-- The readiness score, which is derived from sleep, fatigue, stress,
+			     soreness and finger pain, plus the goal, experience and frequency
+			     answers and the count and length of recorded attempts. The individual
+			     check-in answers are not sent; the score they come to is. -->
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeFitness</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
+			</array>
+		</dict>
+		<dict>
+			<!-- The anonymous id PostHog generates per install so one person's events
+			     can be counted as one person's. Not the advertising identifier, not
+			     the vendor identifier, and joined to no name, email or account. -->
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeDeviceID</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

@@ -23,38 +23,28 @@ enum NoteBlockMigration {
     @discardableResult
     static func run(in context: ModelContext) throws -> Int {
         let sessions = try context.fetch(FetchDescriptor<ClimbSession>())
-        let climbs = try context.fetch(FetchDescriptor<Climb>())
         var built = 0
         for session in sessions where session.blocksVersion < version {
-            build(for: session, in: context, library: climbs)
+            build(for: session, in: context)
             built += 1
         }
         return built
     }
 
-    /// Reads one session's pages. Safe to call again after clearing `blocks` and
-    /// `didBuildBlocks` — nothing outside the tree is written.
-    static func build(for session: ClimbSession, in context: ModelContext, library: [Climb]) {
+    /// Reads one session's pages. Safe to call again after clearing `blocks` —
+    /// nothing outside the tree is written.
+    static func build(for session: ClimbSession, in context: ModelContext) {
         // Whatever a previous parser made of this note goes first. Nothing outside the
         // tree is touched, so this is only ever throwing away a derived reading.
-        for block in session.blocks { context.delete(block) }
-        session.blocks = []
+        for block in session.blockList { context.delete(block) }
+        session.blockList = []
 
-        // Resolve only, never create: a heading that doesn't match a saved climb keeps
-        // its name as the block's text and links to nothing. Making 70-odd library
-        // climbs out of old headings is a decision to take deliberately, with the
-        // result on screen — not a side effect of opening the app once.
-        var byName: [String: Climb] = [:]
-        for climb in library where !climb.name.isEmpty {
-            byName[climb.name.lowercased()] = climb
-        }
 
         for tab in NoteTab.allCases {
             let roots = parse(page: session.text(for: tab),
                               ids: session.attachmentIDs(for: tab),
                               tab: tab,
                               attempt: { session.attempt(with: $0) },
-                              climb: { byName[$0.lowercased()] },
                               // Every block joins the context the moment it is made,
                               // not just the roots. Inserting only the roots left the
                               // children outside the store, so an attempt came back
@@ -64,7 +54,6 @@ enum NoteBlockMigration {
                               insert: { context.insert($0) })
             for block in roots { block.session = session }
         }
-        session.didBuildBlocks = true
         session.blocksVersion = version
     }
 
@@ -73,11 +62,10 @@ enum NoteBlockMigration {
                       ids: [UUID],
                       tab: NoteTab,
                       attempt: (UUID) -> Attempt?,
-                      climb: (String) -> Climb?,
                       insert: (NoteBlock) -> Void = { _ in }) -> [NoteBlock] {
         var roots: [NoteBlock] = []
         /// How many children each parent has taken so far. Counted here rather than
-        /// read back off `parent.children`: that is a relationship the store manages,
+        /// read back off `parent.childList`: that is a relationship the store manages,
         /// and it is not a reliable counter mid-build.
         var filed: [ObjectIdentifier: Int] = [:]
         var section: NoteBlock?
@@ -112,7 +100,6 @@ enum NoteBlockMigration {
             if line.hasPrefix(NoteDocument.headingMarker) {
                 let name = NoteDocument.headingName(String(line.dropFirst()))
                 let block = NoteBlock(kind: .climb, tab: tab, text: name)
-                block.climb = climb(name)
                 file(block, under: section)
                 currentClimb = block
                 lastAttempt = nil
@@ -121,7 +108,7 @@ enum NoteBlockMigration {
 
             if line.hasPrefix(NoteDocument.sectionMarker) {
                 let name = NoteDocument.headingName(String(line.dropFirst()))
-                let block = NoteBlock(kind: .section, tab: tab, text: name)
+                let block = NoteBlock(kind: .folder, tab: tab, text: name)
                 file(block, under: nil)
                 section = block
                 // A section ends the climb above it, exactly as it did in the text.
@@ -143,10 +130,6 @@ enum NoteBlockMigration {
                     let block = NoteBlock(kind: .attempt, tab: tab)
                     block.attempt = go
                     file(block, under: currentClimb ?? section)
-                    // The relationship the note used to only imply. Written from the
-                    // heading the row actually sits under, which is what the app has
-                    // been reading off the prose all along.
-                    if let owner = currentClimb?.climb { go.climb = owner }
                     lastAttempt = go
                 }
                 continue

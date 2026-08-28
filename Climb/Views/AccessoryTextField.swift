@@ -9,7 +9,6 @@ import UIKit
 /// heading, a draft row and a focus card is six chances for one of them to be forgotten.
 struct NoteBarActions {
     var stopwatch: StopwatchModel?
-    var guide: TutorialGuide?
     var onAddClimb: () -> Void = {}
     var onAddSection: () -> Void = {}
     var onStartAttempt: () -> Void = {}
@@ -52,6 +51,21 @@ final class CaretSeekingField: UITextField {
     /// out of the coordinator, so the answer is right whenever UIKit happens to ask.
     var wantsCaret = false
 
+    /// Backspace pressed on a field that was already empty.
+    var onDeleteWhenEmpty: (() -> Void)?
+
+    /// Backspace is the natural way to take back a row you have just made: you typed
+    /// nothing, you press delete, the row goes. There is nothing left in the field to
+    /// delete, so the keystroke would otherwise land on nothing at all.
+    ///
+    /// `deleteBackward` is the hook because it is called even on an empty field —
+    /// `shouldChangeCharactersIn` is not, since there is no change to make.
+    override func deleteBackward() {
+        let wasEmpty = (text ?? "").isEmpty
+        super.deleteBackward()
+        if wasEmpty { onDeleteWhenEmpty?() }
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard wantsCaret, window != nil, !isFirstResponder else { return }
@@ -77,6 +91,8 @@ struct AccessoryTextField: UIViewRepresentable {
     /// property it can actually be diffed on.
     var isFocused: Bool
     var onCommit: () -> Void = {}
+    /// Backspace on an empty field — what takes back a row you have only just made.
+    var onDeleteWhenEmpty: (() -> Void)?
 
     @Environment(\.noteBarActions) private var actions
 
@@ -110,6 +126,7 @@ struct AccessoryTextField: UIViewRepresentable {
         // Focus is driven from SwiftUI, so the field follows it rather than announcing
         // it — and only when it actually disagrees, or every keystroke would re-assert
         // first responder and the keyboard would flicker.
+        field.onDeleteWhenEmpty = onDeleteWhenEmpty
         field.wantsCaret = isFocused
         if isFocused, !field.isFirstResponder {
             // If it is already on screen this takes straight away; if it is not, the
@@ -127,15 +144,27 @@ struct AccessoryTextField: UIViewRepresentable {
         var parent: AccessoryTextField
         private var host: UIHostingController<EditingToolbar>?
 
+        /// Whether this stint at the field has already been written down.
+        ///
+        /// Finishing announces itself twice and both are real. Return calls
+        /// `textFieldShouldReturn`, which drops focus — and dropping focus is what makes
+        /// the next update resign first responder, which calls `textFieldDidEndEditing`.
+        /// One press, two commits, and for a draft heading that means the climb you
+        /// named gets written onto the page twice.
+        ///
+        /// Neither can simply be deleted: the first is the only signal for Return, and
+        /// the second is the only signal for tapping away. So both still fire and the
+        /// commit is what happens once, cleared when the field is taken up again.
+        private var committed = false
+
         init(parent: AccessoryTextField) { self.parent = parent }
 
         /// The bar itself, built once per field and kept — rebuilding it on every
         /// update would tear the accessory out from under a live keyboard.
         func accessory(for actions: NoteBarActions) -> UIView? {
-            guard let stopwatch = actions.stopwatch, let guide = actions.guide else { return nil }
+            guard let stopwatch = actions.stopwatch else { return nil }
             let toolbar = EditingToolbar(
                 stopwatch: stopwatch,
-                guide: guide,
                 onAddClimb: actions.onAddClimb,
                 onAddSection: actions.onAddSection,
                 onStartAttempt: actions.onStartAttempt,
@@ -167,6 +196,7 @@ struct AccessoryTextField: UIViewRepresentable {
         /// anything about it. Without this the next update read focus as still nil and
         /// resigned it again, so tapping a heading did nothing at all.
         func textFieldDidBeginEditing(_ field: UITextField) {
+            committed = false
             if parent.focus != parent.id {
                 parent.focus = parent.id
             }
@@ -178,13 +208,38 @@ struct AccessoryTextField: UIViewRepresentable {
 
         func textFieldShouldReturn(_ field: UITextField) -> Bool {
             parent.focus = nil
-            parent.onCommit()
+            commitOnce()
             return false
         }
 
         func textFieldDidEndEditing(_ field: UITextField) {
             if parent.focus == parent.id { parent.focus = nil }
+            commitOnce()
+        }
+
+        private func commitOnce() {
+            guard !committed else { return }
+            committed = true
             parent.onCommit()
         }
+    }
+}
+
+/// The strip the editing bar is hosted in, above the keyboard.
+///
+/// A `UIInputView` rather than a plain view: UIKit gives an accessory of this class the
+/// keyboard's own treatment, and the bar sits on it at a fixed 64 points. Lived in
+/// `NoteEditor` until that went; this is the last piece of it still in use.
+final class AccessoryContainerView: UIInputView {
+    init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 0, height: 64), inputViewStyle: .default)
+        backgroundColor = .clear
+        autoresizingMask = .flexibleWidth
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: 64)
     }
 }

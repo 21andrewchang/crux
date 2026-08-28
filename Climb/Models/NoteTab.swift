@@ -24,6 +24,16 @@ enum NoteTab: Int, CaseIterable, Identifiable, Hashable {
         }
     }
 
+    /// Whether this page is drawn from the note's structure rather than typed into as
+    /// a document.
+    ///
+    /// The warm-up and the main page. They are the same activity — you walk up to a
+    /// climb, you pull on, you write down what happened — so they were never two kinds
+    /// of page, only two places to put the same one. The check-in is a form and the
+    /// review is counted, so neither is a document either; those two have their own
+    /// views. Which leaves no editor on any tab a session is actually logged in.
+    var usesBlocks: Bool { self == .warmUp || self == .main }
+
     /// Whether the readiness card opens this page. Only the check-in's — the card is
     /// the reason that tab exists.
     var showsCheckIn: Bool { self == .checkIn }

@@ -26,15 +26,10 @@ struct SessionListView: View {
 
     /// The user's own sessions. The seeded walkthrough is not one of them — it belongs
     /// to onboarding, which opens it on its own and is the only place it is ever read —
-    /// so the list never carries it, pinned or otherwise. Nor is the goal note: it is a
-    /// page of the app, pinned above the weeks on its own terms rather than filed under
-    /// the week it happened to be written in.
+    /// so the list never carries it.
     private var ownSessions: [ClimbSession] {
-        sessions.filter { $0.id != Tutorial.id && $0.id != Goals.id }
+        sessions
     }
-
-    /// The pinned goal note, absent only for the frame before the seed lands.
-    private var goal: ClimbSession? { Goals.note(in: sessions) }
 
     private var isSearching: Bool {
         !searchText.trimmingCharacters(in: .whitespaces).isEmpty
@@ -92,8 +87,7 @@ struct SessionListView: View {
                     } else {
                         SearchResultsView(terms: terms, results: results)
                     }
-                } else if ownSessions.isEmpty, !Goals.isPinned {
-                    // Nothing pinned above them, so an empty list is an empty page.
+                } else if ownSessions.isEmpty {
                     emptyState
                 } else {
                     list
@@ -209,24 +203,25 @@ struct SessionListView: View {
     /// behind, `secondarySystemGroupedBackground` for the card.
     private var list: some View {
         List {
-            // Above both cards, headerless: the goal is not something that happened in
-            // a week, it is what the weeks are for.
-            if Goals.isPinned, !isSearching, let goal {
+            // Above the weeks and outside them, with no card under it and nothing said
+            // about it. It is the year, and a panel drawn round it would make it a
+            // widget on the page rather than the top of the page.
+            //
+            // A header rather than a row, and that is the whole trick. `.insetGrouped`
+            // draws its rounded card behind every row it has, and clearing the row's
+            // background does not take it away — what you get is the card still there
+            // with its ends curving in over the first and last weeks of the year. A
+            // section header is drawn straight onto the grouped background with no card
+            // of its own, so the grid lands on the page instead of in a box, and still
+            // scrolls away with the list the way a row would.
+            if !isSearching, let cadence {
                 Section {
-                    NavigationLink {
-                        SessionDetailView(session: goal)
-                    } label: {
-                        goalRow(for: goal)
-                    }
-                    .listRowSeparator(.hidden)
-                }
-            }
-            if Goals.isPinned, !isSearching, ownSessions.isEmpty {
-                Section {
-                    emptyState
-                        .frame(maxWidth: .infinity)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
+                    EmptyView()
+                } header: {
+                    CadenceGrid(cadence: cadence)
+                        // Flush with the card edge, so the first week starts level
+                        // with the week headers and the navigation title.
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                 }
             }
             // The week you are in, then everything else. A card with nothing in it is
@@ -284,30 +279,11 @@ struct SessionListView: View {
         .padding(.vertical, 4)
     }
 
-    /// The pinned card. A session row with a mark in front of it: the same two lines,
-    /// minus the date, since a goal is not dated the way a session is.
-    private func goalRow(for goal: ClimbSession) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "target")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(goal.displayTitle)
-                    .font(.headline)
-                    .lineLimit(1)
-                Text(goalPreview(for: goal))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    /// What is written under the title, or what the page is for while nothing is —
-    /// `previewText`'s own fallback counts attempts, which a goal note has none of.
-    private func goalPreview(for goal: ClimbSession) -> String {
-        goal.bodyPreview ?? Goals.placeholder
+    /// The year read off the sessions. Recomputed with the query rather than cached —
+    /// it is three hundred and sixty-four lookups in a dictionary, and a cache would
+    /// only have to be told when a session was written.
+    private var cadence: Cadence? {
+        Cadence.measure(ownSessions, calendar: calendar)
     }
 
     /// What the page says with nothing on it. The first session opens itself now — off
@@ -397,7 +373,7 @@ struct SessionListView: View {
     private func delete(_ offsets: IndexSet, from rows: [ClimbSession]) {
         for index in offsets {
             let session = rows[index]
-            session.attempts.forEach(VideoStore.delete)
+            session.attemptList.forEach(VideoStore.delete)
             modelContext.delete(session)
         }
         try? modelContext.save()
