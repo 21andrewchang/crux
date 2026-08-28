@@ -11,10 +11,13 @@ import SwiftData
 ///
 /// What it counts, and why these:
 ///
-/// - **Duration** runs from the moment the check-in was done with — or from when the
-///   note was made, for one that never went through a check-in. It keeps moving until
-///   the session is ended, so the number at the top of the page is the session as it
-///   stands rather than as it finished.
+/// - **Duration** is live while the session is open — from the moment the check-in was
+///   done with, or from when the note was made for one that never went through a
+///   check-in — because mid-session that measurement cannot be wrong, and it is the
+///   number you read standing at the wall. On End it settles to the first go through
+///   the end of the last. A wall clock past that point is only as good as your memory
+///   of pressing End, and the step down is the honest correction: you were at the gym
+///   for two hours forty, and you climbed for two hours five.
 /// - **Climbs** is how many distinct problems the note names — the climb headings, not
 ///   the attempts under them. A go recorded with no climb over it is a go on something
 ///   the note never named, and inventing a problem for it would inflate the one number
@@ -23,7 +26,10 @@ import SwiftData
 /// - **Avg rest** is the gap between goes, off the timestamps. Long gaps mean a
 ///   project day and short ones mean a volume day, which is the one thing on this page
 ///   that says something about *how* the session was run rather than how much was in it.
-/// - **Notes** is the goes you wrote something on, which is never all of them.
+/// - **Clips** is the moments marked across the whole session — the timestamped lines,
+///   not the attempts carrying them, since one go can be worth three of them and a
+///   count of goes-with-writing throws two of the three away. It is the only number
+///   here that counts something you made rather than something you did.
 /// - **Effort** is a count per word rather than an average. An average of four
 ///   unanchored words is a number with no unit; the shape of the four counts is the
 ///   actual reading — a session that is all Easy and a session that is all Limit both
@@ -54,10 +60,16 @@ struct SessionReviewView: View {
 
     private var attemptCount: Int { attempts.count }
 
-    /// The goes you wrote something on. Not every attempt gets a note and that is the
-    /// reading — an attempt with a note is one you had something to say about.
-    private var noteCount: Int {
-        attempts.filter { !$0.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+    /// Every moment marked in the session, across all of its goes.
+    ///
+    /// A clip is a note line that opens with a clock, which is what typing against a
+    /// paused video makes. Counting those rather than counting attempts-with-notes is
+    /// the difference between "you had something to say" and how much of it there was:
+    /// three marked moments on one go is three clips, and the old count called it one.
+    /// A line typed with no clock on it is prose about the go rather than a mark in it,
+    /// and does not count.
+    private var clipCount: Int {
+        attempts.reduce(0) { $0 + NoteTimestamp.timestamps(in: $1.notes).count }
     }
 
     /// How long the gaps between goes ran, on average.
@@ -125,11 +137,11 @@ struct SessionReviewView: View {
 
     private var climbBaseline: Double? { baseline { Double($0.climbNames.count) } }
     private var attemptBaseline: Double? { baseline { Double(Self.liveAttempts(of: $0).count) } }
-    private var noteBaseline: Double? {
+    private var clipBaseline: Double? {
         baseline { session in
-            Double(Self.liveAttempts(of: session).filter {
-                !$0.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            }.count)
+            Double(Self.liveAttempts(of: session).reduce(0) {
+                $0 + NoteTimestamp.timestamps(in: $1.notes).count
+            })
         }
     }
     private var restBaseline: Double? { baseline { Self.averageRest(of: $0) } }
@@ -214,7 +226,9 @@ struct SessionReviewView: View {
                         .monospacedDigit()
                         // Dimmer whenever the clock is standing still, paused or ended.
                         // Nothing is moving, and the digits saying so is what stops a
-                        // frozen clock reading as a broken one.
+                        // frozen clock reading as a broken one. It is also what carries
+                        // the step down on End: the number changes and goes quiet in the
+                        // same movement, which reads as settling rather than as a jump.
                         .foregroundStyle(Color.paper.opacity(session.isRunning ? 1 : 0.5))
                         // The digits change width as the hour rolls over; without this the
                         // whole line jumps a pixel every time a minute does.
@@ -307,7 +321,7 @@ struct SessionReviewView: View {
             tile("Climbs", "\(climbCount)", Double(climbCount), climbBaseline)
             tile("Attempts", "\(attemptCount)", Double(attemptCount), attemptBaseline)
             tile("Avg rest", averageRest?.clockString ?? "—", averageRest, restBaseline)
-            tile("Notes", "\(noteCount)", Double(noteCount), noteBaseline)
+            tile("Clips", "\(clipCount)", Double(clipCount), clipBaseline)
         }
     }
 
@@ -403,15 +417,39 @@ struct SessionReviewView: View {
                 // Sized to its own words rather than to the screen. A full-width slab
                 // is the shape of a button you are meant to press to get on with
                 // something; this one ends the session, which is worth having to aim
-                // at. It keeps the page's left edge with everything else on it.
-                Text("End session")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 12)
-                    .background(Color.paper, in: .capsule)
+                // at.
+                //
+                // Red on a wash of itself rather than black on paper. A solid paper
+                // capsule was the brightest thing on the page and read as the way
+                // onward — the button you press to get to the next screen — when what
+                // it actually does is stop the thing you are in the middle of.
+                //
+                // Mark and words both, rather than a white label over a red fill. All
+                // one colour it reads as a single thing that is red, where splitting it
+                // made the capsule an object and the red an annotation on it. The wash
+                // stays faint under red words: it is there to seat them, and anything
+                // stronger has the fill arguing with the text sitting on it.
+                HStack(spacing: 8) {
+                    // Bigger than the text it sits beside rather than matched to it.
+                    // A filled square has no ascenders and no gaps, so one drawn to the
+                    // words' own size comes out visibly smaller than they read — the
+                    // mark has to be over-sized to look level with them.
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                    Text("End Session")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(Readiness.low)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(Readiness.low.opacity(0.15), in: .capsule)
             }
             .buttonStyle(.plain)
+            // Centred rather than left with everything above it. Every other row on the
+            // page is something to read, and reading starts at the left margin; this is
+            // the one thing to press, and taking it off that margin is what separates
+            // the two.
+            .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 }
@@ -427,6 +465,10 @@ struct SessionReviewView: View {
 /// arrow on every tile every time is four arrows that mean "you had a session" — the
 /// same failure as colouring all five readiness bands. Ten percent is the width of an
 /// ordinary day.
+///
+/// It is a statistic and it is drawn like one. The direction is the whole reading: what
+/// a high attempt count or a long average rest is *worth* depends on what the session
+/// was for, which is not on this page and is not the app's to say.
 private struct TrendMark: View {
     let measured: Double?
     let usual: Double?
@@ -450,9 +492,12 @@ private struct TrendMark: View {
                     .font(.system(size: 12, weight: .semibold))
                     .monospacedDigit()
             }
-            // The analytical greens and reds, because this is the app's reading of your
-            // session rather than anything off the wall.
-            .foregroundStyle(up ? Readiness.high : Readiness.low)
+            // No green, no red. Up and down here are directions, not verdicts: more
+            // attempts than usual is a volume day and fewer is a project day, and
+            // colouring one of them good is the app deciding something it has no way
+            // of knowing. The mark reads a step brighter than the label beside it,
+            // which is all the weight a footnote on a number needs.
+            .foregroundStyle(Color.paper.opacity(0.6))
         }
     }
 }

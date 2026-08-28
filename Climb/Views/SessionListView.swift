@@ -12,6 +12,13 @@ struct SessionListView: View {
     /// the check-in is done with — answered or backed out of.
     @State private var checkingIn: ClimbSession?
     @State private var searchText = ""
+    /// Whether the field itself has the keyboard. The search page is up whenever it
+    /// does — before a word is typed — because that is the whole point of it being a
+    /// page: tapping the field takes you somewhere, and somewhere arrives at once.
+    @FocusState private var searchFocused: Bool
+    /// The kind a tapped suggestion is walking through, cleared by its own chip and by
+    /// leaving the field.
+    @State private var scope: SearchResult.Kind?
     /// The global bottom bar's state; the bar itself floats over the whole
     /// navigation stack below, so it never re-enters or resets across pushes.
     @State private var barModel = BottomBarModel()
@@ -43,8 +50,12 @@ struct SessionListView: View {
     /// and "hip movement" are questions about a problem and about a clip, and handing
     /// back the note either was written in leaves the finding still to do.
     private var results: [SearchResult] {
-        SessionSearch.results(for: searchText, in: ownSessions)
+        SessionSearch.results(for: searchText, in: ownSessions, only: scope)
     }
+
+    /// Whether the search page is what is on screen — the field has the keyboard, or
+    /// something has been typed into it, or a suggestion is being walked through.
+    private var isSearchPageUp: Bool { searchFocused || isSearching || scope != nil }
 
     /// Weeks run Monday to Sunday whatever the locale says, because that is how the
     /// list is read here: the week is the training block, and it starts on Monday.
@@ -80,12 +91,18 @@ struct SessionListView: View {
                 // list is still a list — with the emptiness said inside it, under the
                 // card, rather than in place of the whole page. A search that finds
                 // nothing is the one thing that replaces it: the card is not a result.
-                if isSearching {
-                    let results = results
-                    if results.isEmpty {
-                        noResultsState
+                if isSearchPageUp {
+                    // Nothing typed and nothing picked: the page offers the three
+                    // things there are to walk through rather than an empty list.
+                    if !isSearching, scope == nil {
+                        SearchSuggestionsView(scope: $scope)
                     } else {
-                        SearchResultsView(terms: terms, results: results)
+                        let results = results
+                        if results.isEmpty {
+                            noResultsState
+                        } else {
+                            SearchResultsView(terms: terms, results: results, scope: $scope)
+                        }
                     }
                 } else if ownSessions.isEmpty {
                     emptyState
@@ -102,11 +119,25 @@ struct SessionListView: View {
             .task { startFirstSessionIfNeeded() }
             .navigationTitle("Sessions")
             .searchable(text: $searchText, prompt: "Search")
+            // The system's own `\.isSearching` never reached us — it is published to
+            // the searchable content, and a background hung off the same view is not
+            // reliably that. The focus binding is the field itself and is never wrong.
+            .searchFocused($searchFocused)
+            .onChange(of: isSearchPageUp, initial: true) { _, up in
+                // The timer capsule floats over this page from outside the stack, and
+                // the active field runs under it — it stands down while the field is up.
+                barModel.searchFieldFocused = up
+                if !up { scope = nil }
+            }
             // PostHog: track when a search query is submitted
             .onChange(of: isSearching) { _, nowSearching in
                 if nowSearching {
                     PostHogSDK.shared.capture("session_searched")
                 }
+            }
+            .onDisappear {
+                barModel.searchFieldFocused = false
+                scope = nil
             }
             .toolbar {
                 // The profile opposite compose: the two things this page offers that
@@ -163,22 +194,14 @@ struct SessionListView: View {
             .fullScreenCover(item: $checkingIn) { session in
                 CheckInFlow(
                     answers: session.checkIn,
+                    ending: .startingSession,
                     onFinish: { answers in
                         session.checkIn = answers
                         session.updatedAt = Date()
                         try? modelContext.save()
                         open(session)
                     },
-                    onSkip: { open(session) },
-                    // Answered, not climbing. The check-in is kept and the cover comes
-                    // down onto the list — the session is there, waiting, rather than
-                    // pushed open in front of somebody who has just said not yet.
-                    onLater: { answers in
-                        session.checkIn = answers
-                        session.updatedAt = Date()
-                        try? modelContext.save()
-                        checkingIn = nil
-                    })
+                    onSkip: { open(session) })
             }
         }
         .bottomBarHost(barModel)
@@ -288,7 +311,7 @@ struct SessionListView: View {
 
     /// What the page says with nothing on it. The first session opens itself now — off
     /// the wall, straight into the check-in — so this is no longer the front door it was
-    /// written as: it is what is left after Later, or after the last session is deleted.
+    /// written as: it is what is left after the last session is deleted.
     /// Which makes it a prompt rather than a landing, and it is set as one.
     private var emptyState: some View {
         Button(action: createSession) {
@@ -362,7 +385,7 @@ struct SessionListView: View {
     /// the push, so the note is opened once the cover has actually gone.
     private func open(_ session: ClimbSession) {
         // The check-in is the door into the session, so leaving it is the session
-        // starting — whether the four questions were answered or walked past.
+        // starting — whether the five questions were answered or walked past.
         session.startIfNeeded()
         try? modelContext.save()
         checkingIn = nil

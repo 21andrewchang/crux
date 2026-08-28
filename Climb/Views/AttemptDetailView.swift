@@ -73,6 +73,9 @@ struct AttemptDetailView: View {
                 }
             }
         }
+        // The rest capsule sits in the player's footer: 16 in from the trailing edge,
+        // and 8 above the home-indicator strip the footer is inset by.
+        .restPanelHost(stopwatch, bottomInset: screenBottomInset() + 8)
         // Always mounted, so the ground and the card can arrive on their own beats.
         .overlay {
             EffortMenu(
@@ -139,9 +142,11 @@ struct AttemptDetailView: View {
 
                 Spacer(minLength: 0)
 
-                // A readout here, not a button: its duration panel is hosted by the
-                // note under this sheet, so a tap would open it out of sight.
-                TimerCapsule(stopwatch: stopwatch, isInteractive: false)
+                // A live button, same as in the bar: this page IS the rest, so it
+                // is the last place the duration should be un-pickable. The panel it
+                // opens is hosted by this screen (`restPanelHost` below) — the bar's
+                // own copy is under the sheet.
+                TimerCapsule(stopwatch: stopwatch)
             }
         }
     }

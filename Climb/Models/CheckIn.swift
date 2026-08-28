@@ -1,6 +1,6 @@
 import Foundation
 
-/// The check-in a session opens with: four things you can answer honestly in ten
+/// The check-in a session opens with: five things you can answer honestly in ten
 /// seconds, averaged into one number that says what kind of day today should be.
 ///
 /// Readiness is not training load, and the two are asked at opposite ends of a
@@ -9,13 +9,12 @@ import Foundation
 /// session is over. Readiness is what you brought *to* it, and it is asked before
 /// anything has happened. This is the second one.
 ///
-/// The four are the Hooper Index's, less its stress item, plus the one this sport
-/// needs. Hooper asks sleep, stress, fatigue and muscle soreness, sums them
-/// unweighted, and has been the standard wellness questionnaire in sport for thirty
-/// years — it tracks match-fatigue recovery more sensitively than heart rate
-/// variability does. Fingers is the addition: a tendon is the injury climbing
-/// actually hands out, it is not muscle soreness, and nothing else here would catch
-/// it. Stress is the one worth adding back first if this ever grows.
+/// Four of the five are the Hooper Index's, unchanged. Hooper asks sleep, stress,
+/// fatigue and muscle soreness, sums them unweighted, and has been the standard
+/// wellness questionnaire in sport for thirty years — it tracks match-fatigue recovery
+/// more sensitively than heart rate variability does. Fingers is the addition: a tendon
+/// is the injury climbing actually hands out, it is not muscle soreness, and nothing
+/// else here would catch it.
 enum CheckIn {
     /// One question. `options` run best answer first, every question, so the colour
     /// down the list is always blue at the top and red at the bottom — the shape of a
@@ -53,7 +52,7 @@ enum CheckIn {
     struct Field {
         /// What the answer is filed under afterwards — one word, for the summary.
         let title: String
-        /// The symbol that word travels with, so the four rows can be told apart at a
+        /// The symbol that word travels with, so the five rows can be told apart at a
         /// glance rather than read one at a time.
         let icon: String
         /// What the question actually asks, for the screen it gets to itself.
@@ -148,11 +147,6 @@ enum CheckIn {
             total += field.quality[answer]
         }
         return Int((total / Double(fields.count) * 100).rounded())
-    }
-
-    /// How many of the questions have been answered.
-    static func answeredCount(_ answers: [Int]) -> Int {
-        zip(fields, answers).filter { field, answer in field.quality.indices.contains(answer) }.count
     }
 
     /// What a score comes to, as one of five. The thresholds live here and nowhere

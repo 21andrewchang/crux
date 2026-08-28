@@ -222,6 +222,15 @@ struct SessionDetailView: View {
                 try? modelContext.save()
             }
             tidyEmptyHeadings()
+            // Opening the note is starting the session, wherever it was opened from.
+            // `SessionListView` starts the clock as the check-in closes onto the note,
+            // which covers every session begun in one go — but a check-in answered with
+            // Later deliberately does not start anything, and nothing started it when
+            // the session was finally opened either. The clock then fell back to
+            // `createdAt` (see `elapsed(at:)`), so a session checked in at nine and
+            // climbed at six read nine hours long the moment it opened. Once only, and
+            // never for a session that has already ended: that one is opened to be read.
+            if session.endedAt == nil { session.startIfNeeded() }
             barPark.onParkedVisibilityChange = { barModel.parkedVisible = $0 }
             sweepStrayBars()
             // A note opened by the new-note button lands typing at its name, the way
@@ -332,24 +341,19 @@ struct SessionDetailView: View {
         // one shape on screen. The flow decides for itself when swipe-to-dismiss is
         // allowed — free before recording starts, off once a take is on the line.
         .fullScreenCover(isPresented: $isCheckingIn) {
+            // Reopened from inside the note, so the flow opens on the first question
+            // with what was said already ticked, and ends on one door: the session is
+            // running behind the cover, and there is nothing left for it to start.
             CheckInFlow(
                 answers: session.checkIn,
+                ending: .revising,
                 onFinish: { answers in
                     session.checkIn = answers
                     session.updatedAt = Date()
                     isCheckingIn = false
                     saveChanges()
                 },
-                onSkip: { isCheckingIn = false },
-                // Reopened from inside the note there is nowhere else for either button
-                // to go: the session is already open behind the cover, so Later and
-                // Start session are the same door from here.
-                onLater: { answers in
-                    session.checkIn = answers
-                    session.updatedAt = Date()
-                    isCheckingIn = false
-                    saveChanges()
-                })
+                onSkip: { isCheckingIn = false })
         }
         .sheet(item: $pendingAttemptID, onDismiss: closeAttemptSheet, content: attemptFlow)
         // A native sheet, so dragging the page around comes from the system. On dismiss

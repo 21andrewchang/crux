@@ -81,10 +81,17 @@ enum ClimbTint {
     ]
 
     /// First colour word wins: "Blue V4" and "V4 blue slab" both read as blue.
-    static func color(for name: String) -> UIColor {
+    static func color(for name: String) -> UIColor { swatch(for: name).color }
+
+    /// The same lookup, stopping one step short of the colour. A view that has to
+    /// notice the tape *changing* — the dot under a name being typed — needs something
+    /// it can compare, and two `UIColor`s built from the same components are equal by
+    /// luck rather than by definition. The swatch is the identity; the colour is what
+    /// it looks like.
+    static func swatch(for name: String) -> Swatch {
         for word in name.lowercased().split(whereSeparator: { !$0.isLetter }) {
-            if let swatch = colors[String(word)] { return swatch.color }
+            if let swatch = colors[String(word)] { return swatch }
         }
-        return fallback
+        return .gray
     }
 }

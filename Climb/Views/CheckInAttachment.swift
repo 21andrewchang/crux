@@ -1,13 +1,13 @@
 import UIKit
 
 /// The check-in card, pinned under a note's title: the score the session opened with,
-/// and the four answers it was made of.
+/// and the five answers it was made of.
 ///
 /// It does not ask anything. The questions live in `CheckInFlow`, which runs over the
 /// whole screen before the note is ever on it — a form embedded in a document is a
 /// form you scroll past, and this is the one thing a session should not begin without
 /// having been offered. What is left here is the reading of it: a number you can see
-/// across the room, and the four answers under it in case you want to know why it says
+/// across the room, and the five answers under it in case you want to know why it says
 /// what it says. Tapping it opens the questions again.
 ///
 /// Deliberately not a `MarkerAttachment`. Nothing about it is written into `bodyText`
@@ -155,7 +155,7 @@ final class CheckInViewProvider: NSTextAttachmentViewProvider {
     }
 }
 
-/// The card itself: the score, what it came to, and the four answers behind it.
+/// The card itself: the score, what it came to, and the five answers behind it.
 ///
 /// Set to look exactly like the last slide of `CheckInFlow`, down to the point sizes
 /// and the opacities — it is the same reading, and a check-in that changes shape
@@ -208,7 +208,7 @@ final class CheckInCardView: UIView {
         adviceLabel.textColor = UIColor.white.withAlphaComponent(0.55)
         adviceLabel.numberOfLines = 0
 
-        // What the number was made of, under it and smaller. The four answers are the
+        // What the number was made of, under it and smaller. The five answers are the
         // receipt for the score, and nobody reads a receipt first.
         summary.axis = .vertical
         summary.spacing = 10

@@ -3,55 +3,9 @@ import UIKit
 
 /// The note's own components, on the structured page.
 ///
-/// The attempt row is the real `AttemptRowView`, wrapped — not a copy of it. Every
-/// other measurement here is read off the same constant the TextKit version draws
-/// from, so the two pages cannot drift apart: change `dotSide` and both move.
-
-/// One go, drawn by exactly the view the old page draws it with.
-struct AttemptRowRepresentable: UIViewRepresentable {
-    let snapshot: AttemptSnapshot
-    /// Whether anything is written under this row, and whether it is closed — the
-    /// row's own expanded state, which squares its bottom corners off against its
-    /// notes or rounds them when it stands alone.
-    let hasNotes: Bool
-    let notesFolded: Bool
-    let onTap: () -> Void
-    let onToggleFold: () -> Void
-    let onDelete: () -> Void
-
-    func makeUIView(context: Context) -> AttemptRowView {
-        let row = AttemptRowView()
-        row.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        // The row has no recognizer of its own: on the old page the text view took the
-        // touch and handed the point down. Off that page nothing was calling it, which
-        // is why tapping a row did nothing at all. `handleTap` still decides what the
-        // point means, so the two halves of the card behave the same in both places.
-        let tap = UITapGestureRecognizer(target: context.coordinator,
-                                         action: #selector(Coordinator.tapped(_:)))
-        row.addGestureRecognizer(tap)
-        return row
-    }
-
-    func updateUIView(_ row: AttemptRowView, context: Context) {
-        row.configure(with: snapshot)
-        row.showNotes(hasNotes, folded: notesFolded)
-        row.onTap = onTap
-        row.onToggleFold = onToggleFold
-        row.onDelete = onDelete
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    final class Coordinator: NSObject {
-        @objc func tapped(_ gesture: UITapGestureRecognizer) {
-            guard let row = gesture.view as? AttemptRowView else { return }
-            row.handleTap(at: gesture.location(in: row))
-        }
-    }
-
-    /// The row's own height, the same one the attachment reports to TextKit.
-    static var height: CGFloat { AttemptRowView.rowHeight }
-}
+/// The rows, headings and chevrons a session is drawn out of, each used by the page
+/// and by a climb's own sheet — one component per thing, so the two can never draw a
+/// go differently.
 
 /// The fold chevron — the fragments' own image, not a SwiftUI symbol sized to look
 /// like it. `.font(.system(size:))` and a `UIImage.SymbolConfiguration` at the same
@@ -130,6 +84,87 @@ struct DragLiftView: View {
     }
 }
 
+/// The climb's dot, and the way it takes its colour.
+///
+/// The dot is the one mark on the page that carries a wall colour, and it is worked
+/// out from the name as the name is typed — `ClimbTint` reads the first colour word it
+/// finds and everything else is grey. So the moment you finish typing "blue" the dot
+/// stops being nothing in particular and becomes the tape you climbed on, which is the
+/// app quietly saying *I understood you*. Cutting from grey to blue between two
+/// keystrokes threw that away: the frame it happened on is the frame your eye was on
+/// the letters, so the confirmation arrived and was never seen.
+///
+/// So it pops. The dot jumps to half again its size and springs back past its own
+/// resting size before it settles, and the colour crossfades under the jump — fast
+/// enough to be over before the dot is back, slow enough not to be a cut.
+///
+/// The whole thing is under three tenths of a second. It is answering a keystroke, and the reply
+/// to a keystroke has to land inside the gap before the next one — a beat longer and
+/// you are typing over the top of it, which is how a confirmation turns into a thing
+/// flapping beside the words.
+///
+/// The size is what carries it and the fade is what makes it clean. A pop with a hard
+/// colour change in it flickers, because the swap lands on one frame in the middle of a
+/// movement; a fade with no pop is a ten point dot changing hue in the corner of your
+/// eye, which is what this was trying to fix. Neither one alone is anything.
+///
+/// It has been other things. A ring widening out of it read as a notification, which is
+/// far too much to say about the app understanding a word. Liquid rising through it
+/// behind a travelling waterline was the right idea at four times the size — at ten
+/// points across, the surface is a point and a half of wave nobody can see, and all
+/// that arrives is the dot being briefly half empty.
+struct ClimbDotView: View {
+    let name: String
+    var side: CGFloat = ClimbDot.side
+
+    private var swatch: ClimbTint.Swatch { ClimbTint.swatch(for: name) }
+    private var tint: Color { Color(swatch.color) }
+
+    /// The colour underneath, held only for the length of the crossfade.
+    @State private var under: ClimbTint.Swatch?
+    /// How far the new colour has come up over the old one.
+    @State private var fade: CGFloat = 1
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(Color((under ?? swatch).color))
+            Circle()
+                .fill(tint)
+                .opacity(fade)
+        }
+        .frame(width: side, height: side)
+        // Out and back, rather than a spring run from an impulse. A spring can only be
+        // told where to end up, so the jump out has to be a cut on the first frame; two
+        // keyframes give the dot the same springiness on the way out as on the way home.
+        .keyframeAnimator(initialValue: 1.0, trigger: swatch) { dot, scale in
+            dot.scaleEffect(scale)
+        } keyframes: { _ in
+            SpringKeyframe(1.55, duration: 0.09, spring: .snappy)
+            // Its own spring rather than `.bouncy`, which is half a second long by
+            // definition — the dip and the recovery were happening at the pace of a
+            // sheet being presented. Same bounce, run in under a quarter of the time:
+            // it goes under its own size on the way back and comes up again fast enough
+            // to read as one snap. Landing dead on 1 is a dot that grew and stopped;
+            // the dip is the whole difference between a pop and a zoom.
+            SpringKeyframe(1.0, duration: 0.2, spring: Spring(duration: 0.19, bounce: 0.45))
+        }
+        .onChange(of: swatch) { previous, _ in pop(over: previous) }
+    }
+
+    private func pop(over previous: ClimbTint.Swatch) {
+        under = previous
+        fade = 0
+        withAnimation(.easeOut(duration: 0.12)) {
+            fade = 1
+        } completion: {
+            // Covered now — but the old colour is a rim of antialiasing under the new
+            // one until it goes.
+            under = nil
+        }
+    }
+}
+
 /// A climb heading: the dot on the page's own left edge, the name a step past it in
 /// the climb's colour, then the count and the chevron at the trailing edge.
 ///
@@ -159,10 +194,6 @@ struct ClimbHeadingView: View {
     /// one.
     private var isEditing: Bool { focus == block.id }
 
-    /// The dot: the climb's own tape, at full strength. The only mark on the page that
-    /// carries a wall colour.
-    private var dotTint: Color { Color(ClimbTint.color(for: name)) }
-
     /// The words: `paper`, like every other name in the app. A heading used to be *set*
     /// in the tape colour, which painted a thing the name already says — "Blue V4"
     /// reads blue without help — and spent a hue doing it.
@@ -175,10 +206,7 @@ struct ClimbHeadingView: View {
         // centring lands within a fraction of the line's centre at this size, so one
         // alignment does the whole row.
         HStack(alignment: .center, spacing: 0) {
-            Circle()
-                .fill(dotTint)
-                .frame(width: ClimbDot.side,
-                       height: ClimbDot.side)
+            ClimbDotView(name: name)
                 .padding(.leading, ClimbDot.lead)
                 .padding(.trailing, ClimbDot.gutter
                          - ClimbDot.side
@@ -381,16 +409,18 @@ struct SectionHeadingView: View {
     }
 }
 
-/// A clip written on an attempt: the bookmark, what was said, and the moment it was
-/// said at — on the same card the row above it started, so the two read as one box.
-///
-/// The old page drew this from `BookmarkLayoutFragment` inside the text's own
-/// rendering pass. Every measurement here is that fragment's.
+/// A clip written on an attempt: the mark, what was said, and the moment it was said
+/// at. No ground of its own — it is drawn inside the block's card, which is the one
+/// box the row and its clips share.
 struct ClipLineView: View {
     let text: String
     let clock: String?
     let isLast: Bool
     let onTap: () -> Void
+    /// The words to pick out of this line, when it is being shown as something that
+    /// was searched for. Nil on the note's own page, where nothing is being looked
+    /// for and the line is simply the line.
+    var highlight: SearchTerms?
 
     private static let bubble = Image(systemName: "bubble.left.fill")
 
@@ -412,7 +442,7 @@ struct ClipLineView: View {
                          - NoteMark.iconLead
                          - NoteMark.iconSize.width)
 
-                Text(text)
+                Text(highlight?.marked(text) ?? AttributedString(text))
                     .font(Font(NoteDocument.quoteFont))
                     .foregroundStyle(Color.paper)
                     // One line however much was written: a row's clips are a list to
@@ -432,13 +462,6 @@ struct ClipLineView: View {
             .padding(.vertical, 4)
             .padding(.bottom, isLast ? NoteMark.cardBottomPadding : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                UnevenRoundedRectangle(
-                    bottomLeadingRadius: isLast ? AttemptRowView.cardRadius : 0,
-                    bottomTrailingRadius: isLast ? AttemptRowView.cardRadius : 0
-                )
-                .fill(Color(AttemptRowView.cardFill))
-            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -476,8 +499,18 @@ struct AttemptBlockView: View {
     let isFolded: Bool
     let onTap: () -> Void
     let onToggleFold: () -> Void
-    let onDelete: () -> Void
+    /// Nil where the go is being shown rather than kept — see `AttemptRowView`.
+    var onDelete: (() -> Void)?
     let onSeek: (TimeInterval) -> Void
+    /// The words to pick out of the clips written on this go. Set only by search,
+    /// which draws a whole attempt to answer a query and marks the line that answered
+    /// it — the clip is read in the run of the go it came out of, which is the only
+    /// place it means anything.
+    var highlight: SearchTerms?
+
+    /// How tall the clips stand at their own size — what the reveal opens to.
+    @State private var clipsHeight: CGFloat = 0
+
     /// The room above this block. `blockLead` on its own under a heading, which is
     /// what the original leaves there; under another go it also carries that row's
     /// `rowDescent` — the slack the old page got for free from the line break sharing
@@ -491,7 +524,7 @@ struct AttemptBlockView: View {
     var body: some View {
         let clips = ClipLine.lines(in: attempt.notes)
         VStack(alignment: .leading, spacing: 0) {
-            AttemptRowRepresentable(
+            AttemptRowView(
                 snapshot: snapshot,
                 hasNotes: !clips.isEmpty,
                 notesFolded: isFolded,
@@ -499,18 +532,52 @@ struct AttemptBlockView: View {
                 onToggleFold: onToggleFold,
                 onDelete: onDelete
             )
-            .frame(height: AttemptRowRepresentable.height)
+            // Over the clips, so the edge that uncovers them is the row's own.
+            .zIndex(1)
 
-            if !isFolded {
+            // The clips stay where they are; the card's own bottom edge travels down
+            // and uncovers them, top line first.
+            //
+            // They used to slide out from under the row, which meant the first line
+            // arrived cut off through the middle of its own letters — you read the
+            // bottom halves of the words before the tops caught up. Uncovering shows
+            // whole lines from the first frame.
+            //
+            // Always laid out, never conditional: the height is measured off the
+            // clips at their own size and then animated to, which is the only way the
+            // reveal has anywhere to travel to. Folded they are a zero-height strip
+            // with nothing to hit and nothing to read out.
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(clips.enumerated()), id: \.offset) { index, clip in
                     ClipLineView(text: clip.text,
                                  clock: clip.clock,
-                                 isLast: index == clips.count - 1) {
-                        if let seconds = clip.seconds { onSeek(seconds) } else { onTap() }
-                    }
+                                 isLast: index == clips.count - 1,
+                                 onTap: {
+                                     if let seconds = clip.seconds { onSeek(seconds) } else { onTap() }
+                                 },
+                                 highlight: highlight)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { clipsHeight = $0 }
+            // Natural height until it has been measured, so a block that opens already
+            // unfolded — a fresh page, a scroll back — draws at full height on its
+            // first pass rather than flashing shut.
+            .frame(height: isFolded ? 0 : (clipsHeight > 0 ? clipsHeight : nil),
+                   alignment: .top)
+            .allowsHitTesting(!isFolded)
+            .accessibilityHidden(isFolded)
         }
+        // One card around the row and everything written on it, clipped to itself, so
+        // the box grows downward and the clips are drawn out of it rather than onto it.
+        .background(AttemptRowView.cardFill)
+        .clipShape(.rect(cornerRadius: AttemptRowView.cardRadius, style: .continuous))
+        // Opening waits for the count to drop out of the row first; shutting goes at
+        // once, and the count comes back on the far side of it.
+        .animation(isFolded
+                   ? AttemptRowView.foldMotion
+                   : AttemptRowView.foldMotion.delay(AttemptRowView.countDuration),
+                   value: isFolded)
         .padding(.top, topGap)
     }
 
@@ -518,7 +585,6 @@ struct AttemptBlockView: View {
     private var snapshot: AttemptSnapshot {
         AttemptSnapshot(ordinal: ordinal,
                         duration: attempt.videoDuration,
-                        rest: attempt.restSeconds,
                         notes: attempt.notes,
                         thumbnail: attempt.thumbnailURL.flatMap { UIImage(contentsOfFile: $0.path) },
                         effort: attempt.effort)
@@ -541,13 +607,6 @@ struct DraftHeadingView: View {
 
     private var isClimb: Bool { kind == .climb }
 
-    /// The colour it is already going to be. Typing "Blue" turns the dot blue before
-    /// the climb exists, which is the clearest possible confirmation that the name is
-    /// doing something.
-    /// The dot: the climb's own tape, at full strength. The only mark on the page that
-    /// carries a wall colour.
-    private var dotTint: Color { Color(ClimbTint.color(for: name)) }
-
     /// The words: `paper`, like every other name in the app. A heading used to be *set*
     /// in the tape colour, which painted a thing the name already says — "Blue V4"
     /// reads blue without help — and spent a hue doing it.
@@ -557,10 +616,7 @@ struct DraftHeadingView: View {
         HStack(alignment: isClimb ? .center : .firstTextBaseline,
                spacing: isClimb ? 0 : SectionChevron.gap) {
             if isClimb {
-                Circle()
-                    .fill(dotTint)
-                    .frame(width: ClimbDot.side,
-                           height: ClimbDot.side)
+                ClimbDotView(name: name)
                     .padding(.leading, ClimbDot.lead)
                     .padding(.trailing, ClimbDot.gutter
                              - ClimbDot.side

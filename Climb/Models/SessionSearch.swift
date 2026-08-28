@@ -51,22 +51,44 @@ struct SearchTerms: Equatable {
     }
 }
 
-/// One row of the results: a climb, a clip, a line of a note, or a session.
+/// One row of the results: a climb, a clip, or a session.
 ///
 /// A result is a *place in a note*, not a note — which is the whole point of the
 /// field. It carries enough to open exactly there: the session, the page it is
 /// written on, and for a clip the attempt and the moment it starts at.
+///
+/// Loose prose is not one of them. The page used to answer with a fourth kind — any
+/// line typed on it that was not a heading — which meant a query came back with the
+/// climbs it found, the clips it found, and then a column of stray sentences that were
+/// none of the things anybody searches for. Everything worth finding in this app is a
+/// problem, a go, or a note about a go.
 struct SearchResult: Identifiable {
     enum Kind: Int, CaseIterable, Hashable {
-        case climb, clip, note, session
+        case climb, clip, focus, session
 
         /// What the section over these rows is called.
         var title: String {
             switch self {
             case .climb: "Climbs"
             case .clip: "Clips"
-            case .note: "Notes"
+            case .focus: "Focuses"
             case .session: "Sessions"
+            }
+        }
+
+        /// What the empty field offers to walk through, widest first: a session holds
+        /// climbs, a climb holds goes, a go holds clips — and a focus is what came out
+        /// of all of it. Clips are the long one and are on the card anyway; scrolling a
+        /// year of them is a real way to read back what you noticed.
+        static let browsable: [Kind] = [.session, .climb, .clip, .focus]
+
+        /// The mark beside it on the suggestions card.
+        var symbol: String {
+            switch self {
+            case .climb: "circle.fill"
+            case .clip: "bubble.left.fill"
+            case .focus: "target"
+            case .session: "calendar"
             }
         }
     }
@@ -81,16 +103,33 @@ struct SearchResult: Identifiable {
     let attemptID: UUID?
     /// Where in that attempt's video the clip starts.
     let start: TimeInterval?
-    /// The text the query landed in — what the row marks.
+    /// The name at the head of the result: the climb, or — for a go filed under no
+    /// climb — the session it was taken in.
     let text: String
-    /// What that text belongs to, said beside it: the climb and attempt a clip is
-    /// filed under, the session and page a line is written on.
+    /// Said at the trailing edge of that name, in the slot the note gives the attempt
+    /// count: which session this is, and when.
     let context: String
     /// Drawn at the row's trailing edge — a clip's clock, a climb's attempt count,
     /// a session's date.
     let trailing: String?
     /// The climb a row is coloured by, when it has one.
     let climbName: String?
+    /// The goes filed under a climb, in the order the note has them. A climb result is
+    /// drawn as the climb itself — the dot, the name, and the rows under it — so the
+    /// answer to "blue 3" is the problem as it stands in the note rather than a line of
+    /// text saying a note mentions it. Empty for every other kind.
+    var attempts: [Go] = []
+    /// What a focus says. Its own line rather than `text`, which holds the name at the
+    /// head of the result — a focus is written under a climb and reads as a card below
+    /// that climb's name, exactly as it does on the page.
+    var words: String?
+
+    /// One go under a climb: enough to draw the real row and to open at it.
+    struct Go: Identifiable {
+        let id: UUID
+        /// Its number within its own climb, counted the way the page counts it.
+        let ordinal: Int
+    }
 }
 
 /// Searching the whole journal rather than the list of sessions.
@@ -105,13 +144,25 @@ enum SessionSearch {
     /// a search and become a second copy of the journal.
     private static let limit = 40
 
-    static func results(for query: String, in sessions: [ClimbSession]) -> [SearchResult] {
+    /// Everything the query answers — or, with nothing typed and a kind named, that
+    /// whole kind.
+    ///
+    /// Browsing is the same walk as searching with the matching step left out, rather
+    /// than a second function that could drift from this one. A suggestion tapped on
+    /// the empty field is "show me all of these", and all of these is what a query that
+    /// matches everything would return.
+    static func results(for query: String,
+                        in sessions: [ClimbSession],
+                        only kind: SearchResult.Kind? = nil) -> [SearchResult] {
         let terms = SearchTerms(query)
-        guard !terms.isEmpty else { return [] }
+        guard !terms.isEmpty || kind != nil else { return [] }
+        /// Nothing typed means everything is an answer.
+        func hits(_ text: String) -> Bool { terms.isEmpty || terms.matches(text) }
+        func wanted(_ this: SearchResult.Kind) -> Bool { kind == nil || kind == this }
 
         var climbs: [(rank: Int, result: SearchResult)] = []
         var clips: [SearchResult] = []
-        var notes: [SearchResult] = []
+        var focuses: [SearchResult] = []
         var found: [SearchResult] = []
 
         // Sessions arrive newest first and are walked in that order, so every kind
@@ -124,18 +175,23 @@ enum SessionSearch {
             // problem later in the session is another go at it, not another problem —
             // so the attempts under both headings are counted together.
             var order: [String] = []
-            var byName: [String: (name: String, tab: NoteTab, attempts: Int)] = [:]
+            var byName: [String: (name: String, tab: NoteTab, ids: [UUID])] = [:]
             for group in structure.groups {
                 let key = group.name.lowercased()
                 if byName[key] == nil {
                     order.append(key)
-                    byName[key] = (group.name, group.tab, 0)
+                    byName[key] = (group.name, group.tab, [])
                 }
-                byName[key]?.attempts += group.attemptIDs.count
+                byName[key]?.ids.append(contentsOf: group.attemptIDs)
             }
-            for key in order {
-                guard let climb = byName[key], terms.matches(climb.name) else { continue }
-                let goes = climb.attempts
+            for key in order where wanted(.climb) {
+                guard let climb = byName[key], hits(climb.name) else { continue }
+                // Numbered off the page rather than off this list: two headings with the
+                // same name are one climb here, and each of them starts its goes at one,
+                // so counting the merged run would name rows the note does not have.
+                let goes = climb.ids.map {
+                    SearchResult.Go(id: $0, ordinal: structure.placements[$0]?.ordinal ?? 1)
+                }
                 climbs.append((terms.rank(climb.name), SearchResult(
                     id: "climb-\(session.id)-\(key)",
                     kind: .climb,
@@ -145,68 +201,66 @@ enum SessionSearch {
                     start: nil,
                     text: climb.name,
                     context: "\(session.displayTitle) · \(date)",
-                    trailing: goes == 0 ? nil : "\(goes) attempt\(goes == 1 ? "" : "s")",
-                    climbName: climb.name)))
+                    trailing: nil,
+                    climbName: climb.name,
+                    attempts: goes)))
             }
 
-            // Clips. An attempt's notes are the same text the note shows under its row,
-            // so the lines found here are struck off the note's own lines below —
-            // otherwise every clip would be answered twice.
-            var written = Set<String>()
-            for attempt in session.orderedAttempts where attempt.deletedAt == nil {
+            // Clips. One result per *go*, not per line: a clip means what it means
+            // because of the go it was written on — "hip in, then reach" on the third
+            // attempt of a problem you fell off twice is a different sentence from the
+            // same words on the first — so the answer is the whole attempt with the
+            // line that matched marked inside it. A go with three matching clips on it
+            // is still one answer; three copies of the same card would be three.
+            for attempt in session.orderedAttempts
+            where attempt.deletedAt == nil && wanted(.clip) {
+                let hit = ClipLine.lines(in: attempt.notes).first { hits($0.text) }
+                guard let hit else { continue }
                 let placement = structure.placements[attempt.id]
                 let ordinal = placement?.ordinal ?? session.ordinal(of: attempt.id)
                 let heading = placement?.climbName
-                for line in attempt.notes.components(separatedBy: "\n") {
-                    let trimmed = line.trimmingCharacters(in: .whitespaces)
-                    guard !trimmed.isEmpty else { continue }
-                    written.insert(trimmed)
-                    let clip = self.clip(in: trimmed)
-                    let text = clip?.words ?? trimmed
-                    guard !text.isEmpty, terms.matches(text) else { continue }
-                    clips.append(SearchResult(
-                        id: "clip-\(attempt.id)-\(clips.count)",
-                        kind: .clip,
-                        session: session,
-                        tab: placement?.tab,
-                        attemptID: attempt.id,
-                        start: clip?.start,
-                        text: text,
-                        context: [heading, "Attempt \(ordinal)", date].compactMap { $0 }.joined(separator: " · "),
-                        trailing: clip.map { NoteTimestamp.display(for: $0.start) },
-                        climbName: heading))
-                }
+                clips.append(SearchResult(
+                    id: "clip-\(attempt.id)",
+                    kind: .clip,
+                    session: session,
+                    tab: placement?.tab,
+                    attemptID: attempt.id,
+                    // The first line that answered is where the video opens. A go is
+                    // one move long; whichever clip you meant, it is seconds away.
+                    start: hit.seconds,
+                    text: heading ?? session.displayTitle,
+                    context: heading == nil ? date : "\(session.displayTitle) · \(date)",
+                    trailing: nil,
+                    climbName: heading,
+                    attempts: [SearchResult.Go(id: attempt.id, ordinal: ordinal)]))
             }
 
-            // Everything else written on the pages. Headings are left out: a climb is
-            // already a result of its own, and a section heading is the name of a
-            // stretch of note rather than something written in it.
-            for tab in NoteTab.allCases {
-                for line in session.documentLines(for: tab) {
-                    guard !line.hasPrefix(NoteDocument.headingMarker) else { continue }
-                    let trimmed = line
-                        .replacingOccurrences(of: NoteDocument.sectionMarker, with: "")
-                        .replacingOccurrences(of: NoteDocument.attachmentMarker, with: "")
-                        .trimmingCharacters(in: .whitespaces)
-                    guard !trimmed.isEmpty, !written.contains(trimmed), terms.matches(trimmed) else { continue }
-                    written.insert(trimmed)
-                    notes.append(SearchResult(
-                        id: "note-\(session.id)-\(tab.rawValue)-\(notes.count)",
-                        kind: .note,
-                        session: session,
-                        tab: tab,
-                        attemptID: nil,
-                        start: nil,
-                        text: trimmed,
-                        context: "\(session.displayTitle) · \(tab.title)",
-                        trailing: date,
-                        climbName: nil))
-                }
+            // Focuses: what you told yourself to try next, written under the climb it
+            // was written about. Read off the blocks rather than off the text, because
+            // a focus is a card on the page and never a line of it.
+            for block in session.blockList
+            where block.kind == .focus && !block.isDeleted && wanted(.focus) {
+                let words = block.text.trimmingCharacters(in: .whitespaces)
+                guard !words.isEmpty, hits(words) else { continue }
+                let climb = block.parent?.kind == .climb
+                    ? block.parent?.text.trimmingCharacters(in: .whitespaces) : nil
+                focuses.append(SearchResult(
+                    id: "focus-\(block.id)",
+                    kind: .focus,
+                    session: session,
+                    tab: block.tab,
+                    attemptID: nil,
+                    start: nil,
+                    text: (climb?.isEmpty == false ? climb : nil) ?? session.displayTitle,
+                    context: climb?.isEmpty == false ? "\(session.displayTitle) · \(date)" : date,
+                    trailing: nil,
+                    climbName: climb?.isEmpty == false ? climb : nil,
+                    words: words))
             }
 
             // The session itself, found by its name. Last of the four on purpose: the
             // field is for what is inside the notes far more often than for one of them.
-            if terms.matches(session.displayTitle) {
+            if wanted(.session), hits(session.displayTitle) {
                 found.append(SearchResult(
                     id: "session-\(session.id)",
                     kind: .session,
@@ -229,21 +283,10 @@ enum SessionSearch {
 
         return Array(ranked.prefix(limit))
             + Array(clips.prefix(limit))
-            + Array(notes.prefix(limit))
+            + Array(focuses.prefix(limit))
             + Array(found.prefix(limit))
     }
 
-    /// The clip a note line marks out: the clock it opens with, and the words after it.
-    /// Nil for a line that names no moment — an attempt can be written on plainly.
-    private static func clip(in line: String) -> (start: TimeInterval, words: String)? {
-        let text = line as NSString
-        guard let match = NoteTimestamp.regex.firstMatch(in: line, options: [],
-                                                         range: NSRange(location: 0, length: text.length)),
-              match.range.location == 0 else { return nil }
-        let token = text.substring(with: match.range)
-        let words = text.substring(from: NSMaxRange(match.range)).trimmingCharacters(in: .whitespaces)
-        return (NoteTimestamp.seconds(from: token), words)
-    }
 }
 
 extension ClimbSession {

@@ -130,9 +130,44 @@ final class ClimbSession {
     /// Ended, paused, or running: the mark the clock is read up to is the first of
     /// those that applies, and the seconds already spent paused come off whichever it
     /// is. A paused session hands back the same number every time it is asked.
+    /// How long the session ran.
+    ///
+    /// Two different measurements wearing one face, and deliberately so. While the
+    /// session is open it is the wall clock, which mid-session cannot be wrong: it
+    /// started when you started and now is now, and this is the number you read
+    /// standing at the wall.
+    ///
+    /// Once the session is called it settles to `climbingSpan` — the first go to the
+    /// end of the last. A wall clock past that point is only as good as your memory of
+    /// pressing End, and a session left open overnight reads fourteen hours, which is
+    /// not a number that is slightly wrong but one that is worse than none. The span
+    /// cannot do that, because attempts stop whether you remember anything or not.
+    ///
+    /// The step down on End is the point rather than a glitch: you were at the gym for
+    /// two hours forty, and you climbed for two hours five.
     func duration(asOf now: Date = Date()) -> TimeInterval {
+        if endedAt != nil, let span = climbingSpan { return span }
         let mark = endedAt ?? pausedAt ?? now
         return max(0, mark.timeIntervalSince(startedAt ?? createdAt) - pausedSeconds)
+    }
+
+    /// From the start of the first go to the end of the last, off the attempts' own
+    /// timestamps — the same distrust of wall time that keeps the review page's average
+    /// rest off `restSeconds`.
+    ///
+    /// `createdAt` is where a recording begins, so the last one's video is added back
+    /// on: the session did not finish the instant that go started.
+    ///
+    /// Nil for a session with fewer than two goes, which has no span to measure — one
+    /// go would come out as the length of its own video, and none at all as zero. Those
+    /// fall back to the wall clock, where a session that short is not going to be far
+    /// out anyway.
+    var climbingSpan: TimeInterval? {
+        let ordered = attemptList
+            .filter { $0.deletedAt == nil }
+            .sorted { $0.createdAt < $1.createdAt }
+        guard let first = ordered.first, let last = ordered.last, ordered.count > 1 else { return nil }
+        return max(0, last.createdAt.timeIntervalSince(first.createdAt) + last.videoDuration)
     }
 
     /// Whether the clock is moving. False both for a session paused mid-afternoon and
@@ -179,13 +214,23 @@ final class ClimbSession {
     /// This is the case the whole `pausedSeconds` arrangement exists for. Clearing
     /// `endedAt` on its own would have the duration jump to wall time — a session
     /// ended at thirty minutes and picked up the next morning would read twenty hours
-    /// — so the stretch it spent ended is banked exactly as a pause is, and the clock
-    /// continues at thirty minutes and one second.
+    /// — so everything between the number on screen and now is banked exactly as a
+    /// pause is, and the clock continues at thirty minutes and one second.
     func reopen(at date: Date = Date()) {
         guard let ended = endedAt else { return }
-        pausedSeconds += max(0, date.timeIntervalSince(ended))
+        // Continue carries on from the number that was on screen, and for an ended
+        // session that number was the climbing span rather than the wall clock. So the
+        // whole difference is banked, not just the stretch spent ended: without this,
+        // pressing Continue jumps the clock up by everything the span left out — the
+        // warm-up, the sit-down, the walk to the other side of the gym.
+        //
+        // For a session with no span it comes to exactly what it always did: bank the
+        // time it spent called, and pick up where it froze.
+        let shown = climbingSpan
+            ?? max(0, ended.timeIntervalSince(startedAt ?? createdAt) - pausedSeconds)
         endedAt = nil
         pausedAt = nil
+        pausedSeconds = max(0, date.timeIntervalSince(startedAt ?? createdAt) - shown)
     }
 
     /// Starts the clock, once. Reopening the check-in to change an answer must not

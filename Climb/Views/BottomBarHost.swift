@@ -20,7 +20,7 @@ extension View {
                 )
             }
             .overlay {
-                if barModel.parkedVisible {
+                if barModel.parkedVisible, !barModel.isSearchFieldActive {
                     ZStack(alignment: .bottomTrailing) {
                         Color.clear
                         TimerCapsule(stopwatch: barModel.stopwatch, isLocked: barModel.isRestLocked)

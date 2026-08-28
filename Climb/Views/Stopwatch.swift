@@ -28,14 +28,30 @@ func topBarGlyphImage(_ name: String) -> UIImage {
 /// A glyph rendered through UIKit's symbol configuration, so the raster matches
 /// the system bottom bar pixel for pixel — and so the real bar and the keyboard
 /// clone draw from the identical raster, which is what keeps the swap seamless.
-func barGlyph(_ name: String, pointSize: CGFloat = barGlyphPointSize) -> Image {
-    Image(uiImage: barGlyphImage(name, pointSize: pointSize))
+func barGlyph(_ name: String,
+              pointSize: CGFloat = barGlyphPointSize,
+              weight: UIImage.SymbolWeight = .medium) -> Image {
+    Image(uiImage: barGlyphImage(name, pointSize: pointSize, weight: weight))
 }
+
+/// The timer's own metric, and the one mark in the bar that gets one. Every other
+/// glyph up there is a FILLED symbol; `timer` is a hairline ring, and a ring and a
+/// solid disc drawn at the same point size do not read as the same size — the ring
+/// reads smaller and lighter, which is what made the one always-visible mark on the
+/// bar the faintest thing on it. ONE point up, at the same weight as the rest, is
+/// the whole correction: 19 and a semibold stroke read as visibly the bigger mark
+/// on the bar, which is the same mistake the other way. Measured: `timer` and
+/// `circle.fill` share an identical 21×21 box at 17pt, so this is optical, not
+/// geometric — do not "fix" it by matching the numbers.
+let restGlyphPointSize: CGFloat = 18
+let restGlyphWeight: UIImage.SymbolWeight = .medium
 
 /// The raster behind `barGlyph`, before SwiftUI gets hold of it — the system bar
 /// needs the `UIImage` itself so it can fade the mark into it (see `systemBarGlyph`).
-func barGlyphImage(_ name: String, pointSize: CGFloat) -> UIImage {
-    let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
+func barGlyphImage(_ name: String,
+                   pointSize: CGFloat,
+                   weight: UIImage.SymbolWeight = .medium) -> UIImage {
+    let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
     let image = UIImage(systemName: name, withConfiguration: config) ?? UIImage()
     return image.withRenderingMode(.alwaysTemplate)
 }
@@ -129,6 +145,22 @@ final class BottomBarModel {
     /// the bar's outer edge lines up with the outer edge of an attempt card rather than
     /// standing 12pt inside it.
     var capsuleTrailingInset: CGFloat = 16
+
+    /// The search field is up — it has the keyboard, or something is typed in it. Set
+    /// by the page off `searchFocused`, which is the field itself and so is never
+    /// wrong; the system's `\.isSearching` environment value never arrived.
+    var searchFieldFocused = false
+
+    /// The search field is up, and the capsule gets off the screen until it is not.
+    ///
+    /// The field takes the whole bar when it is active: the system lays it out edge to
+    /// edge and does not honour the invisible slot the page holds open, so the capsule
+    /// lands on top of the field's own clear button and the search cannot be closed.
+    /// Stepping the capsule up a row was tried first and is the more elegant answer on
+    /// paper — the timer is meant to be there always — but a control floating over the
+    /// results is standing in front of the thing you are reading, and searching is a
+    /// few seconds long. It comes back the moment the field is put down.
+    var isSearchFieldActive: Bool { searchFieldFocused }
 
     /// Physical-bottom inset up to the timer capsule's bottom edge: parked,
     /// the capsule bottom lands at 28 (the system bar's own metric); editing,
@@ -539,48 +571,75 @@ extension View {
     }
 }
 
-/// The stopwatch's face in BOTH states — timer glyph beside a label that reads
-/// "Rest" until a duration is picked and the live countdown after. Deliberately
-/// ONE layout holding ONE Text rather than a branch per state: swapping subtrees
-/// gave the new one its natural width in a single frame, so starting a countdown
-/// snapped the capsule's width and read as a flash. And the label sits in a box
-/// held open by an invisible twin of the widest string it can ever show, so the
-/// capsule is ONE size forever: picking a duration doesn't grow it, ticking down
-/// past a digit doesn't shrink it, and the search field the bar sizes against
-/// this thing never moves. The glyph keeps its own 48pt slot for the same reason.
-struct StopwatchFace: View {
-    var stopwatch: StopwatchModel
+/// The countdown's digits: monospaced so every digit is interchangeable — that
+/// plus the sizing twin is what makes one width fit every countdown.
+let restDigitFont = Font.system(size: 18, weight: .semibold).monospacedDigit()
 
-    /// Monospaced so every digit is interchangeable — that plus the sizing twin
-    /// is what makes one width fit every countdown.
-    private let labelFont = Font.system(size: 19, weight: .semibold).monospacedDigit()
+/// The idle word. Smaller and lighter than the digits it stands in for: "Rest" is
+/// a label for a control nothing is happening on yet, and the running clock is the
+/// only thing on the bar that should read as loud.
+let restIdleFont = Font.system(size: 17, weight: .medium)
+
+/// The face's shell — timer glyph, the gap, and the box the label lives in — with
+/// whatever is counting handed in. ONE component: both bars, both attempt sheets
+/// and the intro's canned rest draw from this, so the capsule is the same object
+/// everywhere it appears and there is one place to change its metrics.
+///
+/// The label sits in a box held open by an invisible twin of the widest string it
+/// can ever show, so the capsule is ONE size forever: picking a duration doesn't
+/// grow it, ticking down past a digit doesn't shrink it, and the search field the
+/// bar sizes against this thing never moves.
+struct RestFace<Label: View>: View {
+    @ViewBuilder var label: Label
 
     var body: some View {
         HStack(spacing: 0) {
             // The same raster the idle disc shows, so starting a countdown
-            // never resizes, restyles, or shifts the icon.
-            barGlyph("timer")
-                .frame(width: 48)
+            // never resizes, restyles, or shifts the icon. Its own insets rather
+            // than a 48pt slot: centred in one, the glyph stood as far from the
+            // label as it did from the capsule's edge, which read as two things
+            // rather than one control. The numbers look lopsided and are not: a
+            // symbol raster carries ~1.5pt of side bearing, so 5 here is the same
+            // daylight as ~7 and the leading 13 reads as the trailing 14. Tried 2:
+            // the ring and the digits touch, and the capsule reads as one blob.
+            barGlyph("timer", pointSize: restGlyphPointSize, weight: restGlyphWeight)
+                .padding(.leading, 13)
+                .padding(.trailing, 5)
             ZStack {
                 // The sizing twin: the longest label the capsule can ever show
                 // (5 monospaced characters, wider than "Rest"). Invisible, but
                 // it's what holds the box — and so the capsule — at one width.
                 Text("10:00")
-                    .font(labelFont)
+                    .font(restDigitFont)
                     .hidden()
-                // Half-second ticks keep whole-second digits honest without
-                // a per-frame timeline; idle it just re-renders the same word.
-                TimelineView(.periodic(from: .now, by: 0.5)) { context in
-                    Text(stopwatch.hasStarted
-                         ? stopwatch.remaining(at: context.date).clockString
-                         : "Rest")
-                        .font(labelFont)
-                }
-                // TimelineView greedily fills the width it's offered;
-                // pin it to the text's own size so the twin sets the box.
-                .fixedSize()
+                label
+                    // TimelineView greedily fills the width it's offered;
+                    // pin it to the text's own size so the twin sets the box.
+                    .fixedSize()
             }
             .padding(.trailing, 14)
+        }
+    }
+}
+
+/// The stopwatch's face in BOTH states — timer glyph beside a label that reads
+/// "Rest" until a duration is picked and the live countdown after. Deliberately
+/// ONE layout holding ONE Text rather than a branch per state: swapping subtrees
+/// gave the new one its natural width in a single frame, so starting a countdown
+/// snapped the capsule's width and read as a flash.
+struct StopwatchFace: View {
+    var stopwatch: StopwatchModel
+
+    var body: some View {
+        RestFace {
+            // Half-second ticks keep whole-second digits honest without
+            // a per-frame timeline; idle it just re-renders the same word.
+            TimelineView(.periodic(from: .now, by: 0.5)) { context in
+                Text(stopwatch.hasStarted
+                     ? stopwatch.remaining(at: context.date).clockString
+                     : "Rest")
+                    .font(stopwatch.hasStarted ? restDigitFont : restIdleFont)
+            }
         }
     }
 }
@@ -665,11 +724,6 @@ struct TimerCapsule: View {
     /// Darkened out and deaf to taps while the tutorial's walkthrough is running —
     /// the same treatment the bar's other buttons get before their step arrives.
     var isLocked = false
-    /// False where the capsule is a pure readout: the attempt sheet shows the same
-    /// clock, but its duration panel is hosted by the page underneath, so a tap
-    /// there would grow the panel behind the sheet.
-    var isInteractive = true
-
     var body: some View {
         Button {
             stopwatch.toggleMenu()
@@ -684,7 +738,7 @@ struct TimerCapsule: View {
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .capsule)
         .animation(.smooth(duration: 0.35), value: stopwatch.hasStarted)
-        .allowsHitTesting(isInteractive && !isLocked)
+        .allowsHitTesting(!isLocked)
         .animation(.smooth(duration: 0.35), value: isLocked)
     }
 }
@@ -704,6 +758,9 @@ struct TimerBubble: View {
     var stopwatch: StopwatchModel
     /// Distance from the physical screen bottom up to the capsule's bottom edge.
     var bottomInset: CGFloat
+    /// Distance from the screen's trailing edge to the capsule's trailing edge. The
+    /// bars park at the page's 16pt margin; the camera's own row sits at 28.
+    var trailingInset: CGFloat = 16
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -712,8 +769,7 @@ struct TimerBubble: View {
                 .onTapGesture { stopwatch.closeMenu() }
                 .allowsHitTesting(stopwatch.isChoosing)
             panel
-                // Both bars park the capsule at the page's own 16pt margin.
-                .padding(.trailing, 16)
+                .padding(.trailing, trailingInset)
                 // Above the capsule, not behind it: its bottom inset, plus the
                 // 48pt capsule itself and 8pt of daylight between the two glasses
                 // — enough to read as two pieces, close enough to read as one
@@ -735,7 +791,7 @@ struct TimerBubble: View {
                         stopwatch.closeMenu()
                     } label: {
                         Text("\(minutes):00")
-                            .font(.system(size: 17, weight: .semibold).monospacedDigit())
+                            .font(restDigitFont)
                             .padding(.horizontal, 14)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             // Tighter than a list row: three of these is the
@@ -772,3 +828,34 @@ struct TimerBubble: View {
     }
 }
 
+/// The physical bottom of the screen up to the top of the home-indicator strip.
+/// The duration panel is placed against the screen rather than the safe area, so
+/// anything hanging a capsule off a safe-area inset has to add this back on.
+func screenBottomInset() -> CGFloat {
+    UIApplication.shared.connectedScenes
+        .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+        .first?.safeAreaInsets.bottom ?? 0
+}
+
+extension View {
+    /// Hangs the duration panel off a capsule that is NOT the global bar's. The
+    /// bar's panel is hosted once, above the whole navigation stack — but a sheet
+    /// covers that, so the attempt screens carry their own copy of it over their
+    /// own capsule. Same panel, same model: picking a duration here is picking it
+    /// on the one clock the app has.
+    ///
+    /// `bottomInset` and `trailingInset` are where THIS screen's capsule sits,
+    /// measured from the physical screen edges.
+    func restPanelHost(_ stopwatch: StopwatchModel,
+                       bottomInset: CGFloat,
+                       trailingInset: CGFloat = 16) -> some View {
+        overlay {
+            TimerBubble(stopwatch: stopwatch,
+                        bottomInset: bottomInset,
+                        trailingInset: trailingInset)
+        }
+        // A sheet can be flung away with the panel open, and the model is global:
+        // leaving it choosing would drop an open panel onto the note underneath.
+        .onDisappear { stopwatch.closeMenu() }
+    }
+}

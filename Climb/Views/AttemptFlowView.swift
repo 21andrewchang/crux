@@ -143,6 +143,11 @@ struct AttemptFlowView: View {
                     .padding(.bottom, 32)
             }
         }
+        // Where `bottomControls` leaves the capsule: 28 in from the trailing edge (its
+        // own row margin) and 32 above the safe area at the bottom.
+        .restPanelHost(stopwatch,
+                       bottomInset: screenBottomInset() + 32,
+                       trailingInset: 28)
     }
 
     /// One shape across the top: the way out, the climb, the go, and what the go is
@@ -273,7 +278,7 @@ struct AttemptFlowView: View {
                         Text(zoomLabel(capture.zoom, selected: true))
                             // The rest capsule's own face, so the two read as one
                             // set rather than a small label beside a big clock.
-                            .font(.system(size: 19, weight: .semibold).monospacedDigit())
+                            .font(restDigitFont)
                             .frame(width: zoomSlotWidth, height: 48)
                             .contentShape(.rect)
                     }
@@ -287,9 +292,10 @@ struct AttemptFlowView: View {
 
                 Spacer()
 
-                // A readout, not a button: its duration panel is hosted by the note
-                // under this sheet, so a tap would open it out of sight.
-                TimerCapsule(stopwatch: stopwatch, isInteractive: false)
+                // Live here too: the rest between goes is picked as often standing at
+                // the wall with the camera up as it is from the note. Its panel is
+                // hosted by the capture screen itself, over the preview.
+                TimerCapsule(stopwatch: stopwatch)
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 28)

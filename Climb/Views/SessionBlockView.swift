@@ -378,7 +378,25 @@ struct SessionBlockView: View {
     private func toggleFold(_ block: NoteBlock) {
         guard !dismissNaming() else { return }
         foldHaptic.impactOccurred()
-        block.isFolded.toggle()
+        // A go's card animates its own height from the inside, which is enough for the
+        // card and not enough for the page. `LazyVStack` re-places the rows under it in
+        // whatever transaction the change arrived in, and a bare mutation arrives in
+        // none — so the focus filed after a go jumped straight to its new place while
+        // the go was still shrinking under it. Toggling inside the card's own animation
+        // hands the rows below the same curve, and the column travels as one.
+        //
+        // Only a go. A section or a climb folds by taking its children off the page
+        // rather than by changing height, and rows that leave under an animation leave
+        // by fading, which is a different thing from what was asked for here.
+        guard block.kind == .attempt else {
+            block.isFolded.toggle()
+            return
+        }
+        withAnimation(block.isFolded
+                      ? AttemptRowView.foldMotion.delay(AttemptRowView.countDuration)
+                      : AttemptRowView.foldMotion) {
+            block.isFolded.toggle()
+        }
     }
 
     private var roots: [NoteBlock] {

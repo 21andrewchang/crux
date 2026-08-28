@@ -13,16 +13,24 @@ import SwiftUI
 /// The advice at the end is the point of the whole thing. The number is what makes the
 /// advice comparable to last week's.
 struct CheckInFlow: View {
+    /// What the end of this flow is for — the only thing that differs between the two
+    /// places the screen is opened from.
+    enum Ending {
+        /// On the way into a session that has not started yet. The score is read and
+        /// then acted on, and both answers to it are live: climbing now, or not yet.
+        case startingSession
+        /// Opened again from inside a session already running, to change an answer.
+        /// There is nowhere for this screen to send you that you are not already, so
+        /// the end of it is a door and not a decision.
+        case revising
+    }
+
+    let ending: Ending
     /// Where the answers go, and what running off the end of the questions does.
     let onFinish: ([Int]) -> Void
-    /// Backing out of the first question — the session still opens, unchecked.
+    /// Backing out of the first question — the session still opens, unchecked. Revising,
+    /// it is the way out with the answers left as they were.
     let onSkip: () -> Void
-    /// Answered, but not climbing yet. The check-in closes on the list rather than on
-    /// the note: what was said about the body is worth keeping whether or not the
-    /// session starts on the back of it, and a check-in that only counts if you go
-    /// straight from it to the wall is one people learn to put off answering.
-    let onLater: ([Int]) -> Void
-
     /// What is already stored, so reopening this to change one answer starts from what
     /// was said rather than from nothing.
     @State private var answers: [Int]
@@ -47,17 +55,23 @@ struct CheckInFlow: View {
     @ScaledMetric(relativeTo: .subheadline) private var iconGlyph: CGFloat = 13
 
     init(answers: [Int] = [],
+         ending: Ending,
          onFinish: @escaping ([Int]) -> Void,
-         onSkip: @escaping () -> Void,
-         onLater: @escaping ([Int]) -> Void) {
-        let start = CheckIn.migrating(answers)
-        _answers = State(initialValue: start)
-        // Reopened on a check-in already answered, this opens on its score rather than
-        // walking the four again: the usual reason to come back is to read it.
-        _index = State(initialValue: CheckIn.readiness(start) == nil ? 0 : CheckIn.fields.count)
+         onSkip: @escaping () -> Void) {
+        _answers = State(initialValue: CheckIn.migrating(answers))
+        // Always the first question, answered or not.
+        //
+        // Reopening used to land on the score, which meant tapping the card in the note
+        // put a full-screen copy of that same card over the top of it — the same number,
+        // the same verdict, the same five rows — with no way from there to change any of
+        // it. A tap on a filled-in form means edit it. So the questions come back with
+        // the old answers already ticked, and the score is where they lead, not where
+        // they start: the card behind the cover is the score, and it does not need
+        // saying twice.
+        _index = State(initialValue: 0)
+        self.ending = ending
         self.onFinish = onFinish
         self.onSkip = onSkip
-        self.onLater = onLater
     }
 
     private var isScoring: Bool { index >= CheckIn.fields.count }
@@ -179,12 +193,12 @@ struct CheckInFlow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// What the number was made of, under it. Small on purpose: the four answers are
+    /// What the number was made of, under it. Small on purpose: the five answers are
     /// the receipt for the score, and nobody reads a receipt first.
     ///
     /// Each answer is drawn in the colour of how good it was, on the same ladder the
     /// number itself is drawn on. It is what turns the receipt into a reading: a 62
-    /// made of four fair answers and a 62 made of two good ones and a red one are the
+    /// made of five fair answers and a 62 made of three good ones and a red one are the
     /// same score and completely different days, and the second one is legible here
     /// without reading a word of it.
     private var answerSummary: some View {
@@ -243,35 +257,42 @@ struct CheckInFlow: View {
         .padding(.bottom, 8)
     }
 
-    /// The end of the flow, and the only screen in it with a decision on it rather than
-    /// an answer: the number has been read, and the question is now whether you are
-    /// climbing on the back of it.
+    /// The end of the flow: the number has been read, and the door out is the same door
+    /// whichever way you came in. One word, "Continue", starting a session and revising
+    /// one alike — the button does not name what is on the other side of it, because on
+    /// the way in that is the note and on the way back it is the note as well.
     ///
-    /// Start session takes the full width because it is what the whole flow was for —
-    /// a capsule sized to its own words reads as one option among several, and there is
-    /// only one thing this screen is for. Later sits above it rather than beside it,
-    /// dimmed rather than lightened: the way out is always there and never the thing
-    /// being offered.
+    /// It used to say "Start session" here and "Done" there. Two words for one door, and
+    /// the first of them made the screen read as a decision about whether to climb —
+    /// which, with Later gone, it no longer is.
+    ///
+    /// The primary takes the rest of the width because it is what the whole flow was
+    /// for; a capsule sized to its own words reads as one option among several.
+    ///
+    /// There is no Later. A check-in answered without climbing left a session sitting on
+    /// the list with a reading on it and nothing under it, and the duration it would
+    /// eventually claim was whatever the wall clock had done in between. The way out is
+    /// still there — it is the back arrow off the first question, which skips the
+    /// check-in rather than banking half of one.
+    ///
+    /// The back arrow keeps the seat it has on every question — same margin, same
+    /// baseline — so crossing from the last question into the score does not move it.
+    /// Without it the last question was unanswerable twice: it advances on the tap that
+    /// answers it, and a mis-tap there could only be undone by leaving the flow.
     private var verdictFooter: some View {
         VStack(spacing: 2) {
-            Button(action: later) {
-                Text("Later")
-                    .font(.headline)
-                    .foregroundStyle(.white.opacity(0.35))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 48)
-                    .contentShape(.rect)
+            HStack(spacing: 12) {
+                arrow("chevron.left", enabled: true, action: back)
+                Button(action: finish) {
+                    Text("Continue")
+                        .font(.headline)
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 56)
+                        .background(Color.paper, in: .capsule)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            Button(action: finish) {
-                Text("Start session")
-                    .font(.headline)
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 56)
-                    .background(Color.paper, in: .capsule)
-            }
-            .buttonStyle(.plain)
         }
     }
 
@@ -303,30 +324,26 @@ struct CheckInFlow: View {
     /// is worse than not having it — the questions only mean anything volunteered.
     private func back() {
         if index == 0 {
-            // PostHog: track check-in skip (backed out on the first question)
-            PostHogSDK.shared.capture("check_in_skipped")
+            // PostHog: track check-in skip (backed out on the first question). Only on
+            // the way in — backing out of a revision skips nothing, the answers already
+            // stand.
+            if ending == .startingSession {
+                PostHogSDK.shared.capture("check_in_skipped")
+            }
             onSkip()
         } else {
             withAnimation(.easeInOut(duration: 0.2)) { index -= 1 }
         }
     }
 
-    /// Answered but not starting. The answers are kept exactly as Start session keeps
-    /// them — the difference is only where the screen closes onto.
-    private func later() {
-        // PostHog: track a check-in answered without the session starting off it
-        PostHogSDK.shared.capture("check_in_deferred", properties: [
-            "readiness_score": CheckIn.readiness(answers) as Any,
-        ])
-        onLater(answers)
-    }
-
     private func finish() {
-        // PostHog: track check-in completion with the readiness score
+        // PostHog: track check-in completion with the readiness score. An amended
+        // check-in is its own event — counted as a completion it would put a second
+        // check-in on a session that only ever had one, and every score after the first
+        // is a correction rather than a reading.
         let readiness = CheckIn.readiness(answers)
-        PostHogSDK.shared.capture("check_in_completed", properties: [
-            "readiness_score": readiness as Any,
-        ])
+        PostHogSDK.shared.capture(ending == .startingSession ? "check_in_completed" : "check_in_revised",
+                                  properties: ["readiness_score": readiness as Any])
         onFinish(answers)
     }
 }
@@ -335,7 +352,7 @@ extension CheckIn {
 
     /// An answer's own colour: none.
     ///
-    /// One coloured thing per card. Four tinted words under a tinted number is the
+    /// One coloured thing per card. Five tinted words under a tinted number is the
     /// same verdict said five times, and it was the repetition that read as confetti
     /// rather than the saturation of any one of them. The score keeps its hue — it is
     /// the thing you should be able to read without reading — and the rows underneath

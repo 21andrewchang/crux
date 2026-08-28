@@ -67,6 +67,32 @@ extension Color {
     /// anything.
     static let focusYellow = Color(red: 1.000, green: 0.875, blue: 0.169)
 
+    // MARK: The mark
+
+    /// Where the words you typed landed, and nothing else ever.
+    ///
+    /// Search used to wash its matches in `focusYellow`, which broke the one rule that
+    /// colour has: it means *Crux is talking, act on this*, and a query is you talking.
+    /// Worse, a search marks twenty words at once — the accent's whole mechanism is
+    /// being the only coloured thing on the screen, and twenty of them is none of them.
+    ///
+    /// Blue because blue is the one hue with no job here. It is the colour every text
+    /// field on the platform already uses for a selection, so a band of it reads as
+    /// *the machine found this* without having to be learned. Tape has a blue, but tape
+    /// is only ever a filled dot at the head of a climb and this is only ever behind
+    /// words — the same separation by form that keeps the accent apart from a gold tape.
+    ///
+    /// macOS's own selection on a dark page, taken as measured rather than invented: a
+    /// dusty slate-indigo, nowhere near a saturated blue. That is the whole character
+    /// of it. A bright blue behind twenty words is twenty bright blues, and the page
+    /// stops being a note with something found in it and becomes a page of highlighter.
+    /// This is dark enough to sit under `paper` without the text having to fight it and
+    /// light enough to find at a glance — a band you notice, not a colour that shouts.
+    ///
+    /// Flat and opaque rather than a wash at an opacity: it lands on the black page and
+    /// on a go's card fill, and a translucent mark would be two different colours in
+    /// the same list.
+    static let searchMark = Color(red: 0.255, green: 0.306, blue: 0.424)
 }
 
 /// Crux runs two colour families on purpose, and they are meant to read as different

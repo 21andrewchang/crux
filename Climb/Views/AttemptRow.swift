@@ -1,44 +1,66 @@
+import SwiftUI
 import UIKit
 
-/// Everything the inline row needs to draw, snapshotted so the attachment view never
-/// reaches back into SwiftData off the main actor.
+/// Everything the row needs to draw, snapshotted off the model so the view never
+/// reaches back into SwiftData while it is laying out.
 struct AttemptSnapshot {
     var ordinal: Int
     var duration: TimeInterval
-    var rest: TimeInterval
     var notes: String
     var thumbnail: UIImage?
     var effort: Effort?
 }
 
-/// A text attachment standing in for one attempt. It renders as a full-width row via
-/// TextKit 2's view-provider mechanism, which is how Notes gets interactive
-/// attachments to participate in normal text layout.
-final class AttemptRowView: UIView {
-    /// How tall a row stands. Lived on the attachment, which reported it to TextKit;
-    /// it belongs to the row.
-    static let rowHeight: CGFloat = 64
-
-    var onTap: (() -> Void)?
-    var onToggleFold: (() -> Void)?
-    /// Chosen from the menu a press and hold puts up. The row goes out of the
-    /// document; the attempt behind it is only detached, so undo hands it back.
+/// One go: the card at the head of an attempt's box, with the clips written on it
+/// hanging off the same ground below.
+///
+/// This was a `UIView` full of Auto Layout, bridged in through a representable, and
+/// before that an `NSTextAttachment` rendered by TextKit. Both existed for the same
+/// reason — there were two pages drawing a go, a prose one and a structured one, and
+/// the row had to be literally the same object in each so they could not disagree.
+/// There is one page now.
+///
+/// The measurements are the ones the UIKit row laid out to, written down rather than
+/// re-derived: the block of text and the square of video are the same height, the row
+/// stands at `rowHeight` whatever is in it, and nothing here scales with Dynamic Type
+/// because nothing here ever did.
+struct AttemptRowView: View {
+    let snapshot: AttemptSnapshot
+    /// Whether anything is written under this row, and whether it is closed. Open, the
+    /// row drops the count — the clips written out below it are the count, said
+    /// properly. The card itself belongs to `AttemptBlockView`, which draws one box
+    /// around the row and its clips together.
+    let hasNotes: Bool
+    let notesFolded: Bool
+    /// The video half: open the clip.
+    let onTap: () -> Void
+    /// The name half: fold the clips written underneath away.
+    let onToggleFold: () -> Void
+    /// From the menu a press and hold puts up. The row goes out of the note; the
+    /// attempt behind it is only detached, so undo hands it back.
+    ///
+    /// Nil where the row is being shown rather than kept — search draws real goes to
+    /// say what it found, and a delete on a copy of a row is a delete nobody meant.
     var onDelete: (() -> Void)?
 
-    /// A dark dark grey — a step off the page, nowhere near a light card. The notes
-    /// written under the row are drawn on the same ground by `BookmarkLayoutFragment`,
-    /// so the row and its notes read as one box.
-    static let cardFill = UIColor(white: 0.06, alpha: 1)
+    // MARK: Metrics
+
+    /// How tall a row stands, whatever is in it.
+    static let rowHeight: CGFloat = 64
+
+    /// A dark dark grey — a step off the page, nowhere near a light card. The clips
+    /// written under the row are drawn on the same fill, so the row and its clips read
+    /// as one box.
+    static let cardFill = Color(white: 0.06)
     static let cardRadius: CGFloat = 14
     /// The card runs the width of the text column, edge to edge: its left edge is the
     /// left edge of the dot on the climb heading above it, and its right edge is where
-    /// that heading's own chevron stops. Everything written inside it steps in by
-    /// `cardPadding` to clear those edges.
+    /// that heading's own chevron stops. Everything inside steps in by this to clear
+    /// those edges.
     static let cardPadding: CGFloat = 12
 
     static let thumbnailInset: CGFloat = cardPadding
-    /// The gap between the name and the rating under it. Read by the video too: it is
-    /// squared off the pair of lines beside it, so the three edges line up.
+    /// The gap between the name and the rating under it.
     static let lineGap: CGFloat = 6
     /// The gap between the name and the video at the other end of the row.
     static let labelGap: CGFloat = 14
@@ -46,373 +68,217 @@ final class AttemptRowView: UIView {
     /// written under it take, so a clip's text and the attempt's name read down one
     /// line.
     static let textColumn: CGFloat = cardPadding
-    /// Where the bookmarks on the note lines below start. Its left edge, not its
-    /// middle: the mark stands flush with the "A" of the name above it, and the words
-    /// of the clip step past it.
+    /// Where the marks on the clip lines below start. Its left edge, not its middle:
+    /// the mark stands flush with the "A" of the name above it.
     static let glyphLeading: CGFloat = textColumn
 
-    private let container = UIView()
-    /// Whether anything is written under this row — what decides whether a tap on the
-    /// name has notes to fold away.
-    private var hasNotes = false
+    /// The name, and the height of exactly one line of it — it, not the video beside
+    /// it, is what sets the height the two share.
+    private static let titleFont = UIFont.systemFont(ofSize: 16, weight: .semibold)
+    private static let titleHeight = ceil(titleFont.lineHeight)
 
-    private let thumbnailView = UIImageView()
-    private let playGlyph = UIImageView(image: UIImage(systemName: "play.fill"))
-    private let titleLabel = UILabel()
-    /// The rating, worn as a tinted tag — the chip a climb heading used to wear.
-    private let effortPill = TagPillLabel()
-    /// How long the take ran — the detail you check once you have found the go you
-    /// wanted, so it follows the rating.
-    private let lengthLabel = UILabel()
-    /// How many clips were cut out of it, at the end of the line: the count stands in
-    /// for the clips themselves, and slides away when they are written out below.
-    private let detailLabel = UILabel()
-    private lazy var detailRow = UIStackView(arrangedSubviews: [effortPill, lengthLabel, detailLabel])
+    /// The square the video is drawn in: squared off the two lines beside it, so its
+    /// top edge is the name's and its bottom edge the rating's — the block of text and
+    /// the block of picture are the same object seen twice. A constant rather than a
+    /// measurement, because both lines are set in fixed type and this only ever
+    /// resolved to one number.
+    static let thumbnailSide = titleHeight + lineGap + EffortPill.height
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        buildHierarchy()
-        // Press and hold for what the row can do. An interaction of the row's own
-        // rather than another branch of `handleTap`: the menu, its preview and the
-        // dismissal all come from the system this way. The text view behind it is
-        // told to keep its hands off a long press here — see `NoteTextView`.
-        addInteraction(UIContextMenuInteraction(delegate: self))
-    }
+    /// The gap between the rating, the length and the count.
+    private static let detailGap: CGFloat = 8
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    /// How the card itself opens and shuts — the same spring the rows below it move
+    /// down on, so the page settles together.
+    static let foldMotion: Animation = .spring(response: 0.22, dampingFraction: 0.85)
 
-    private func buildHierarchy() {
-        // The row reads as the head of one box: a card in the page's own margin with
-        // the name on the same left edge every other name in the note starts from, and
-        // the video held at the far end. The notes are drawn on the same ground below,
-        // so the whole thing is one card.
-        container.backgroundColor = Self.cardFill
-        container.layer.cornerRadius = Self.cardRadius
-        container.layer.cornerCurve = .continuous
-        container.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(container)
+    /// How long the count waits before coming back: only as long as the card takes to
+    /// pull its first clip line up past the row, which is the moment the two stop
+    /// overlapping. Nowhere near the spring's full settle — waiting that out is what
+    /// made the number read as arriving late.
+    static let foldDuration: TimeInterval = 0.06
 
-        // The frame it is given is the whole of its size: a still off a 1080p video
-        // has an intrinsic size in the thousands, and left able to argue for it the
-        // image view pushes the labels it is squared against apart instead.
-        thumbnailView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-        thumbnailView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        thumbnailView.setContentHuggingPriority(.defaultLow, for: .vertical)
-        thumbnailView.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        thumbnailView.contentMode = .scaleAspectFill
-        thumbnailView.clipsToBounds = true
-        thumbnailView.backgroundColor = UIColor.white.withAlphaComponent(0.1)
-        thumbnailView.layer.cornerRadius = 10
-        thumbnailView.layer.cornerCurve = .continuous
-        thumbnailView.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(thumbnailView)
-
-        playGlyph.tintColor = .white
-        playGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 15, weight: .bold)
-        playGlyph.layer.shadowOpacity = 0.35
-        playGlyph.layer.shadowRadius = 3
-        playGlyph.layer.shadowOffset = .zero
-        playGlyph.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(playGlyph)
-
-        // The name carries the row — it is what you read to find the attempt you
-        // want; the length beside it is a detail you check once. The bottom rung of
-        // the note's three: a step under the climb heading it is filed under, and a
-        // step over the notes written below it.
-        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
-        titleLabel.textColor = .label
-        // The name is exactly as tall as one line of it — it, not the video beside it,
-        // is what sets the height the two share.
-        titleLabel.setContentHuggingPriority(.required, for: .vertical)
-        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(titleLabel)
-
-        // How hard it was leads the line, worn as a tag — the thing you scan a
-        // session for. The length follows it as the detail you check once you have
-        // found the go you wanted.
-        effortPill.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        lengthLabel.font = .systemFont(ofSize: 13)
-        lengthLabel.textColor = .secondaryLabel
-        lengthLabel.numberOfLines = 1
-        lengthLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        detailLabel.font = .systemFont(ofSize: 13)
-        detailLabel.textColor = .secondaryLabel
-        detailLabel.numberOfLines = 1
-
-        detailRow.axis = .horizontal
-        detailRow.alignment = .center
-        detailRow.spacing = 8
-        detailRow.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(detailRow)
-        // The count slides in from behind the length rather than out from beside it,
-        // so everything to its left has to be in front of it.
-        detailRow.bringSubviewToFront(effortPill)
-        detailRow.bringSubviewToFront(lengthLabel)
-
-        NSLayoutConstraint.activate([
-            container.leadingAnchor.constraint(equalTo: leadingAnchor),
-            container.trailingAnchor.constraint(equalTo: trailingAnchor),
-            container.topAnchor.constraint(equalTo: topAnchor),
-            container.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-            thumbnailView.trailingAnchor.constraint(equalTo: trailingAnchor,
-                                                    constant: -Self.thumbnailInset),
-            // Squared off the two lines beside it: the video's top edge is the name's,
-            // its bottom edge the rating's, and its width follows its height — so the
-            // block of text and the block of picture are the same object seen twice.
-            thumbnailView.topAnchor.constraint(equalTo: titleLabel.topAnchor),
-            thumbnailView.bottomAnchor.constraint(equalTo: detailRow.bottomAnchor),
-            thumbnailView.widthAnchor.constraint(equalTo: thumbnailView.heightAnchor),
-
-            playGlyph.centerXAnchor.constraint(equalTo: thumbnailView.centerXAnchor),
-            playGlyph.centerYAnchor.constraint(equalTo: thumbnailView.centerYAnchor),
-
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor,
-                                                constant: Self.textColumn),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: thumbnailView.leadingAnchor,
-                                                 constant: -Self.labelGap),
-            // The name, the rating and the video are one block, centred as one — so
-            // the room over the name and the room under the rating are the same, and a
-            // row with its clips folded away sits in the middle of its own card.
-            thumbnailView.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-            detailRow.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            detailRow.trailingAnchor.constraint(lessThanOrEqualTo: thumbnailView.leadingAnchor,
-                                                constant: -Self.labelGap),
-            detailRow.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: Self.lineGap),
-            // Held at the tag's own height whether or not there is a tag on it, so an
-            // unrated attempt's video is the same square as a rated one's.
-            detailRow.heightAnchor.constraint(equalToConstant: TagPillLabel.height),
-        ])
-    }
-
-    /// The same mark the clips themselves carry in their gutter, and now the same
-    /// colour: the accent, at full strength.
+    /// How long the count takes to get out of the way — and so the pause before the
+    /// card moves at all, which is why it is as short as it can be and still be a
+    /// sequence rather than a stutter.
     ///
-    /// It was `.secondaryLabel` knocked back to 0.75, on the argument that down here it
-    /// labels a count rather than links to one, and at full strength it pulled the eye
-    /// off the name above it. Pulling the eye is the job now — this mark means *you
-    /// wrote something on this go*, which is the one thing on the row worth coming back
-    /// for, and a grey one said the opposite.
-    private static let clipGlyph: UIImage = {
-        let configuration = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-        return UIImage(systemName: "bubble.left.fill", withConfiguration: configuration)!
-            .withTintColor(.uiFocusYellow, renderingMode: .alwaysOriginal)
-    }()
+    /// The two are run one after the other, never together: the count and the clips
+    /// are the same fact said at two sizes, and for as long as both were on screen the
+    /// row was saying it twice. Opening, the number drops first and the card follows
+    /// it; shutting, the card closes and only then does the number come back.
+    static let countDuration: TimeInterval = 0.07
 
-    /// The mark the length wears, in the text's own grey: it says the number after it
-    /// is a running time and not a count, which is the only thing the word "video"
-    /// was there to do.
-    private static let lengthGlyph: UIImage = {
-        let configuration = UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
-        return UIImage(systemName: "play.fill", withConfiguration: configuration)!
-            .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
-    }()
+    // MARK: State
 
-    /// A mark and a number, set the way the clip count beside it is set: the glyph
-    /// centred on the digits' own cap height so the two sit on one line.
-    private static func glyphed(_ glyph: UIImage, _ text: String) -> NSAttributedString {
-        let font = UIFont.systemFont(ofSize: 13)
-        let attachment = NSTextAttachment()
-        attachment.image = glyph
-        attachment.bounds = CGRect(x: 0,
-                                   y: (font.capHeight - glyph.size.height) / 2,
-                                   width: glyph.size.width,
-                                   height: glyph.size.height)
+    /// Whether the count is out: it is, unless the clips it counts are written out
+    /// below, where a number saying how many of them there are is the same thing said
+    /// twice.
+    private var showsCount: Bool { !(hasNotes && !notesFolded) }
 
-        let line = NSMutableAttributedString(attachment: attachment)
-        line.append(NSAttributedString(
-            string: " " + text,
-            attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel]))
-        return line
+    var body: some View {
+        HStack(spacing: Self.labelGap) {
+            VStack(alignment: .leading, spacing: Self.lineGap) {
+                // The name carries the row — it is what you read to find the attempt
+                // you want; everything under it is a detail you check once.
+                Text("Attempt \(snapshot.ordinal)")
+                    .font(Font(Self.titleFont))
+                    .foregroundStyle(Color(uiColor: .label))
+                    .frame(height: Self.titleHeight)
+
+                HStack(spacing: Self.detailGap) {
+                    EffortPill(effort: snapshot.effort)
+                    length
+                    count
+                }
+                .frame(height: EffortPill.height)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 0)
+
+            thumbnail
+                .frame(width: Self.thumbnailSide, height: Self.thumbnailSide)
+        }
+        .padding(.horizontal, Self.cardPadding)
+        .frame(height: Self.rowHeight)
+        .background(Self.cardFill)
+        // The floor the count drops through. Nothing else reaches the edge, and the
+        // clips below are drawn on the same fill, so there is no seam to see it at —
+        // only a number that sinks out of the line.
+        .clipped()
+        // The card as the menu lifts it: the row alone, rounded on all four corners
+        // whatever the box below it is doing. With the clips open the box runs on past
+        // the row, but the piece that lifts is the row, and one cut square at the
+        // bottom reads as torn.
+        .contentShape(.contextMenuPreview,
+                      RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous))
+        .overlay { touchHalves }
+        .contextMenu {
+            // One item, and the one thing a row can't otherwise be told to do from the
+            // note itself: get rid of it. Everything else the row does is a tap on one
+            // half of it.
+            if let onDelete {
+                Button("Delete Attempt", systemImage: "trash", role: .destructive, action: onDelete)
+            }
+        }
+        .animation(showsCount
+                   ? .easeOut(duration: Self.countDuration).delay(Self.foldDuration)
+                   : .easeIn(duration: Self.countDuration),
+                   value: showsCount)
+    }
+
+    // MARK: Pieces
+
+    /// How long the take ran, behind the mark that says the number after it is a
+    /// running time and not a count — the only thing the word "video" was there to do.
+    private var length: some View {
+        glyphed("play.fill", pointSize: 10, tint: Color(uiColor: .secondaryLabel),
+                text: snapshot.duration.clockString)
     }
 
     /// How many clips were cut out of the take: the number alone, behind the mark they
-    /// all wear — the mark says what is being counted.
-    private static func clipCount(_ clips: Int) -> NSAttributedString {
-        glyphed(clipGlyph, "\(clips)")
+    /// all wear. The mark is the accent at full strength — it means *you wrote
+    /// something on this go*, which is the one thing on the row worth coming back for,
+    /// and a grey one said the opposite.
+    ///
+    /// It leaves downward, into the clips it was standing in for, and is cut off at
+    /// the row's own floor.
+    ///
+    /// It used to slide left, behind the length beside it — except a label has no
+    /// ground, so it crossed straight over the running time and read as still being
+    /// there while it faded. Going down it passes behind a real edge, so no fade is
+    /// needed: doing both is what made it read as neither.
+    ///
+    /// Offset rather than removed, so the row is measured with the count in it either
+    /// way and nothing beside it moves as it goes.
+    private var count: some View {
+        glyphed("bubble.left.fill", pointSize: 11, tint: .focusYellow,
+                text: "\(NoteTimestamp.clips(in: snapshot.notes).count)")
+            .offset(y: showsCount ? 0 : Self.countDrop)
     }
 
-    /// A tap somewhere on this row, in the row's own coordinates.
-    ///
-    /// Driven from the text view's recognizer rather than one of this row's own,
-    /// because the two would fight over the same touch and the caret would win: the
-    /// row is a link into the attempt, and following it must not also drop the cursor
-    /// into the note behind it. `NoteEditor` routes the tap here.
-    ///
+    /// Far enough to be all the way under the row's bottom edge: the rest of its own
+    /// line, plus the air the card keeps below it.
+    private static let countDrop = EffortPill.height + (rowHeight - thumbnailSide) / 2
+
+    /// A mark and a number on one line: the glyph set in its own size, the digits in
+    /// theirs, joined in one run so the baseline is the text system's to work out.
+    private func glyphed(_ symbol: String, pointSize: CGFloat,
+                         tint: Color, text: String) -> some View {
+        let mark = Text(Image(systemName: symbol))
+            .font(.system(size: pointSize, weight: .semibold))
+            .foregroundStyle(tint)
+        return Text("\(mark) \(text)")
+            .font(.system(size: 13))
+            .foregroundStyle(Color(uiColor: .secondaryLabel))
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    private var thumbnail: some View {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(Color.white.opacity(0.1))
+            .overlay {
+                if let image = snapshot.thumbnail {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.35), radius: 3)
+                        }
+                }
+            }
+            .clipped()
+    }
+
     /// The row is cut in two down its length, with no glyph to say so: the video and
     /// the end of the card it sits in open the clip, and the name, the length and the
-    /// room beside them close the notes underneath. Split on the video's near edge and
+    /// room beside them close the clips underneath. Split on the video's near edge and
     /// judged on x alone, so the whole height of each side answers the same way.
-    func handleTap(at point: CGPoint) {
-        let video = convert(thumbnailView.frame, from: container)
-        // Nothing written under the row means nothing to fold, and a dead half of a
-        // card is worse than a wide target: the whole thing opens the clip instead.
-        if hasNotes, point.x < video.minX - Self.labelGap / 2 {
-            onToggleFold?()
-        } else {
-            onTap?()
-        }
-    }
-
-    /// Whether the count is currently out. A restyle walks every row and says this
-    /// again whether or not anything changed, and re-running the slide on each one
-    /// would stutter it.
-    private var showsClipCount = true
-
-    /// The count tucked away: far enough left that it is behind the length beside it,
-    /// which is the direction it came from — the clips it counts are written out below
-    /// the row once the row is open, and a number saying how many of them there are is
-    /// the same thing said twice.
-    private var tuckedTransform: CGAffineTransform {
-        CGAffineTransform(translationX: -(detailLabel.intrinsicContentSize.width + detailRow.spacing),
-                          y: 0)
-    }
-
-    private func setClipCount(shown: Bool, animated: Bool) {
-        guard shown != showsClipCount else { return }
-        showsClipCount = shown
-        let apply = {
-            self.detailLabel.transform = shown ? .identity : self.tuckedTransform
-            self.detailLabel.alpha = shown ? 1 : 0
-        }
-        guard animated else { return apply() }
-        UIView.animate(withDuration: 0.32,
-                       delay: 0,
-                       usingSpringWithDamping: 0.9,
-                       initialSpringVelocity: 0,
-                       options: [.beginFromCurrentState, .allowUserInteraction],
-                       animations: apply)
-    }
-
-    /// Whether there are notes under this row, and whether they're closed. With notes
-    /// the card carries on downward, so its own corners stop at the top; without them
-    /// it is the whole box and rounds all four.
-    func showNotes(_ has: Bool, folded: Bool) {
-        hasNotes = has
-        container.layer.maskedCorners = has && !folded
-            ? [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-            : [.layerMinXMinYCorner, .layerMaxXMinYCorner,
-               .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        // Open, the clips speak for themselves. Off screen the row is being built or
-        // rebuilt, and there is nothing to animate from.
-        setClipCount(shown: !(has && !folded), animated: window != nil)
-    }
-
-    func configure(with snapshot: AttemptSnapshot) {
-        // Name, rating, length, and how many clips were cut out of the take — the clips
-        // themselves are the lines under the row, in the document itself.
-        titleLabel.text = "Attempt \(snapshot.ordinal)"
-        effortPill.show(snapshot.effort)
-        lengthLabel.attributedText = Self.glyphed(Self.lengthGlyph, snapshot.duration.clockString)
-        let clips = NoteTimestamp.clips(in: snapshot.notes).count
-        detailLabel.attributedText = Self.clipCount(clips)
-        // A different number is a different width to hide behind the tag.
-        if !showsClipCount { detailLabel.transform = tuckedTransform }
-        thumbnailView.image = snapshot.thumbnail
-        playGlyph.isHidden = snapshot.thumbnail == nil
-    }
-
-}
-
-extension AttemptRowView: UIContextMenuInteractionDelegate {
-    /// One item, and the one thing a row can't otherwise be told to do from the note
-    /// itself: get rid of it. Everything else the row does is a tap on one half of it.
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-                                configurationForMenuAtLocation location: CGPoint)
-        -> UIContextMenuConfiguration? {
-        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            UIMenu(children: [
-                UIAction(title: "Delete Attempt",
-                         image: UIImage(systemName: "trash"),
-                         attributes: .destructive) { _ in self?.onDelete?() }
-            ])
-        }
-    }
-
-    /// The card lifts, not the whole line it sits on: the row's own rounded box, on
-    /// its own fill, so what rises under the menu is the thing the menu is about.
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-                                previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration)
-        -> UITargetedPreview? {
-        cardPreview()
-    }
-
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-                                previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration)
-        -> UITargetedPreview? {
-        cardPreview()
-    }
-
-    /// The card as the menu lifts it: the row itself, on a platter painted its own
-    /// fill.
     ///
-    /// The platter is the whole point of answering this at all. Left to the system it
-    /// is a background colour of the system's choosing, which on a black page is
-    /// black — the card arriving under the menu with its fill gone. Everything else
-    /// here is UIKit's: it takes the row away and puts it back on its own schedule,
-    /// and anything this side did to help — a drawn copy, the row faded out under it —
-    /// was a second schedule for the same view, which is where the flicker came from.
-    private func cardPreview() -> UITargetedPreview? {
-        guard window != nil, bounds.width > 0 else { return nil }
-        let parameters = UIPreviewParameters()
-        parameters.backgroundColor = Self.cardFill
-        // All four corners, whichever two the card happens to be masking: with the
-        // clips open it runs on below the row and only rounds its top, but the piece
-        // that lifts is the row alone and a card cut square at the bottom reads as
-        // torn.
-        parameters.visiblePath = UIBezierPath(roundedRect: bounds,
-                                              cornerRadius: Self.cardRadius)
-        return UITargetedPreview(view: self, parameters: parameters)
+    /// Nothing written under the row means nothing to fold, and a dead half of a card
+    /// is worse than a wide target: the whole thing opens the clip instead.
+    private var touchHalves: some View {
+        HStack(spacing: 0) {
+            Color.clear
+                .contentShape(.rect)
+                .onTapGesture { hasNotes ? onToggleFold() : onTap() }
+            Color.clear
+                .frame(width: Self.thumbnailSide + Self.thumbnailInset + Self.labelGap / 2)
+                .contentShape(.rect)
+                .onTapGesture(perform: onTap)
+        }
     }
 }
 
-/// A word in a tinted capsule: the tag a climb heading used to wear, now the rating's.
-/// Nothing but a label with room held around its text.
-final class TagPillLabel: UILabel {
-    private static let insets = UIEdgeInsets(top: 3, left: 9, bottom: 3, right: 9)
-    private static let pillFont = UIFont.systemFont(ofSize: 12, weight: .semibold)
+/// A word in a tinted capsule: the rating, in its own colour on a wash of it.
+///
+/// Unanswered it still stands there, saying so in grey — the question is part of what
+/// a row is, and a row that simply left it out gave no sign there was anything to
+/// answer. Held at its own height either way, so an unrated attempt's video is the
+/// same square as a rated one's.
+struct EffortPill: View {
+    let effort: Effort?
+
+    private static let font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+    private static let padding = (horizontal: CGFloat(9), vertical: CGFloat(3))
 
     /// What the tag stands at, text or no text — the row squares its video off this.
-    static let height = ceil(pillFont.lineHeight) + insets.top + insets.bottom
+    static let height = ceil(font.lineHeight) + padding.vertical * 2
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        font = Self.pillFont
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    /// The rating, in its own colour on a wash of it. Unanswered it still stands
-    /// there, saying so in grey — the question is part of what a row is, and a row
-    /// that simply left it out gave no sign there was anything to answer.
-    func show(_ effort: Effort?) {
-        text = effort?.label ?? "Effort"
-        let tint = effort?.uiColor ?? .systemGray
-        textColor = effort == nil ? .secondaryLabel : tint
-        backgroundColor = tint.withAlphaComponent(effort == nil ? 0.14 : 0.22)
-    }
-
-    override func drawText(in rect: CGRect) {
-        super.drawText(in: rect.inset(by: Self.insets))
-    }
-
-    override var intrinsicContentSize: CGSize {
-        let size = super.intrinsicContentSize
-        return CGSize(width: size.width + Self.insets.left + Self.insets.right,
-                      height: size.height + Self.insets.top + Self.insets.bottom)
-    }
-
-    /// A capsule, not a rounded box: a continuous curve at half the height reads as a
-    /// squircle, so the ends are drawn circular and the radius follows the height.
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        layer.cornerCurve = .circular
-        layer.cornerRadius = bounds.height / 2
-        layer.masksToBounds = true
+    var body: some View {
+        let tint = effort?.color ?? Color(uiColor: .systemGray)
+        Text(effort?.label ?? "Effort")
+            .font(Font(Self.font))
+            .foregroundStyle(effort == nil ? Color(uiColor: .secondaryLabel) : tint)
+            .padding(.horizontal, Self.padding.horizontal)
+            .frame(height: Self.height)
+            // A capsule, not a rounded box: a continuous curve at half the height
+            // reads as a squircle, so the ends are drawn circular.
+            .background(tint.opacity(effort == nil ? 0.14 : 0.22), in: .capsule)
+            .fixedSize()
     }
 }
