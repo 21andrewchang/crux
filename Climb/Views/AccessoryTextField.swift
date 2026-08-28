@@ -13,6 +13,10 @@ struct NoteBarActions {
     var onAddSection: () -> Void = {}
     var onStartAttempt: () -> Void = {}
     var onAddFocus: () -> Void = {}
+    /// Which of the bar's buttons are live — see `TutorialGate`. Carried through the
+    /// same channel as the actions because the bar it reaches is built once and kept,
+    /// so it has to arrive as the object rather than as its answers.
+    var gate: TutorialGate?
 }
 
 private struct NoteBarActionsKey: EnvironmentKey {
@@ -24,6 +28,47 @@ extension EnvironmentValues {
         get { self[NoteBarActionsKey.self] }
         set { self[NoteBarActionsKey.self] = newValue }
     }
+}
+
+/// The bar itself, hosted in the strip UIKit hangs over the keyboard.
+///
+/// Built once per field and kept — rebuilding it on an update would tear the accessory
+/// out from under a live keyboard — which is why the reveal reaches it as an object
+/// (`NoteBarActions.gate`) rather than as the answers it had at the time.
+///
+/// Shared by the single-line field and the wrapping one, so the name at the top of a
+/// note and every heading under it put up the identical bar. It used to be a method on
+/// the field's own coordinator, and the header simply had no bar at all: a SwiftUI
+/// `TextField` has nowhere to hang one.
+@MainActor
+func makeNoteAccessory(_ actions: NoteBarActions) -> (UIView, UIHostingController<EditingToolbar>)? {
+    guard let stopwatch = actions.stopwatch else { return nil }
+    let toolbar = EditingToolbar(
+        stopwatch: stopwatch,
+        onAddClimb: actions.onAddClimb,
+        onAddSection: actions.onAddSection,
+        onStartAttempt: actions.onStartAttempt,
+        onAddFocus: actions.onAddFocus,
+        gate: actions.gate
+    )
+    let host = UIHostingController(rootView: toolbar)
+    host.view.backgroundColor = .clear
+    host.sizingOptions = [.intrinsicContentSize]
+    // An accessory view straddles the keyboard's safe area, and UIKit feeds that inset
+    // into the hosted SwiftUI content on and off — the bar's bottom padding would
+    // randomly double. The bar spaces itself with its own padding only.
+    host.safeAreaRegions = []
+
+    let container = AccessoryContainerView()
+    container.addSubview(host.view)
+    host.view.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+        host.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+        host.view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        host.view.topAnchor.constraint(equalTo: container.topAnchor),
+        host.view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+    ])
+    return (container, host)
 }
 
 /// A single-line field that carries the app's own bar over the keyboard.
@@ -69,8 +114,18 @@ final class CaretSeekingField: UITextField {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard wantsCaret, window != nil, !isFirstResponder else { return }
-        // A frame late: a view that has only just been given a window is not always
-        // ready to be made first responder in the same turn.
+        // This turn if it will take, and it usually will. UIKit only puts the keyboard
+        // away when a run loop turn *ends* with nobody holding the caret — so a field
+        // replacing another one inside the same turn keeps the keyboard up, and one that
+        // waits for the next turn watches it slide away and then calls it back. That is
+        // the whole of the blink you see when a New Climb row turns into a focus card:
+        // one field dies, another is born a frame later, and between them the keyboard
+        // has already been dismissed.
+        if becomeFirstResponder() { return }
+        // A view that has only just been given a window is not always ready in the same
+        // turn. When it isn't, the ask survives to the next one — a keyboard that dips
+        // and comes back is worse than one that doesn't, and far better than a caret
+        // that never arrives.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.wantsCaret, self.window != nil, !self.isFirstResponder
             else { return }
@@ -159,37 +214,12 @@ struct AccessoryTextField: UIViewRepresentable {
 
         init(parent: AccessoryTextField) { self.parent = parent }
 
-        /// The bar itself, built once per field and kept — rebuilding it on every
-        /// update would tear the accessory out from under a live keyboard.
+        /// The bar itself — see `makeNoteAccessory`. The host is held so it outlives
+        /// the call.
         func accessory(for actions: NoteBarActions) -> UIView? {
-            guard let stopwatch = actions.stopwatch else { return nil }
-            let toolbar = EditingToolbar(
-                stopwatch: stopwatch,
-                onAddClimb: actions.onAddClimb,
-                onAddSection: actions.onAddSection,
-                onStartAttempt: actions.onStartAttempt,
-                onAddFocus: actions.onAddFocus
-            )
-            let host = UIHostingController(rootView: toolbar)
-            host.view.backgroundColor = .clear
-            host.sizingOptions = [.intrinsicContentSize]
-            // An accessory view straddles the keyboard's safe area, and UIKit feeds
-            // that inset into the hosted SwiftUI content on and off — the bar's bottom
-            // padding would randomly double. The bar spaces itself with its own
-            // padding only. (Same reasoning as `NoteEditor.attachAccessoryView`.)
-            host.safeAreaRegions = []
-            self.host = host
-
-            let container = AccessoryContainerView()
-            container.addSubview(host.view)
-            host.view.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                host.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                host.view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                host.view.topAnchor.constraint(equalTo: container.topAnchor),
-                host.view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            ])
-            return container
+            guard let made = makeNoteAccessory(actions) else { return nil }
+            host = made.1
+            return made.0
         }
 
         /// A tap makes the field first responder in UIKit before SwiftUI knows
@@ -212,9 +242,32 @@ struct AccessoryTextField: UIViewRepresentable {
             return false
         }
 
+        /// Left, however it was left. Two things happen here and only one of them is
+        /// unconditional.
+        ///
+        /// The commit is: leaving a field is what writes it down, and that is true
+        /// whether you tapped away or the row went out from under you.
+        ///
+        /// Giving up the caret is not. Every draft row on the page shares one id — the
+        /// row is "the thing being added", whatever kind it decides to be — so a field
+        /// dying and a field being born both answer to `parent.id`. Clearing the caret
+        /// on the way out therefore wiped the caret belonging to the field that had
+        /// *just* taken it: turning a New Climb row into a focus card, the heading's
+        /// field ended, said nobody holds this id any more, and the card that was
+        /// already first responder was told to resign. Keyboard gone, and the empty
+        /// card committed itself on the way down and took the row with it.
+        ///
+        /// So the clear waits a turn and then asks whether it is still the truth. A
+        /// field the user tapped away from is still in the hierarchy, holding no
+        /// caret — that one clears. A field that was replaced has no window by then,
+        /// and says nothing about a caret that is no longer its business.
         func textFieldDidEndEditing(_ field: UITextField) {
-            if parent.focus == parent.id { parent.focus = nil }
             commitOnce()
+            DispatchQueue.main.async { [weak self, weak field] in
+                guard let self, let field, field.window != nil, !field.isFirstResponder
+                else { return }
+                if self.parent.focus == self.parent.id { self.parent.focus = nil }
+            }
         }
 
         private func commitOnce() {

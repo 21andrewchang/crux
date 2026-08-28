@@ -95,3 +95,14 @@ extension TimeInterval {
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
+
+extension TimeInterval {
+    /// `1h 52m` / `47m` — how long a session ran, read off a list row rather than a
+    /// timer. No seconds at any length: a row is scanned, and the seconds are noise
+    /// at the one place where the number is not moving.
+    var spanString: String {
+        let minutes = max(0, Int(self) / 60)
+        if minutes < 60 { return "\(minutes)m" }
+        return "\(minutes / 60)h \(minutes % 60)m"
+    }
+}

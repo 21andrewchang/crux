@@ -1,7 +1,7 @@
 # Avatar interview — raw
 
-Building a profile of "the person on the edge": already believes review matters,
-has tried, keeps falling off because the tools are bad. Basically Andrew, before.
+A character study. Who this person is, what they think about, what they want, what
+catches them. Drawn from Andrew's own history. Not about the product — that's later.
 
 ## Round 1 — climbing before the app (Andrew's stages)
 
@@ -30,20 +30,23 @@ has tried, keeps falling off because the tools are bad. Basically Andrew, before
 
 *(Stages 6-8 given in less detail — time ran out. Worth re-drilling.)*
 
-## Early notes / patterns
+## Early notes on who this person is
 
-- **Quitting is never loss of interest.** Every exit is structural — lost social anchor,
-  broken routine, injury. The interest never dies; it just has nothing to hold onto.
-  The pull always comes back on its own.
-- **The fear phase is the emotional core.** "Not right now, I'm not in shape" as cover
-  for "I know I got worse and I don't want to confirm it." Deeply relatable, rarely said
-  out loud. Strong content territory.
-- **Self-narrative vs. reality gap.** "I consciously thought I was trying less, but I was
-  still pushing my body to its limits." He had no instrument, so his read on his own
-  training was wrong. This is exactly what a journal fixes — and it's the product thesis
-  stated in personal terms.
-- **Strength without technique = fragile.** The collapse only happened because the gains
-  had no foundation under them. Relevant to what the app should surface.
+- **They never quit from losing interest.** Every exit is structural — the friend moved,
+  the routine broke, they got hurt. The wanting never goes away. It just sits there with
+  nothing to attach to, and comes back on its own months later.
+- **They lie to themselves in a very specific way.** "Not right now, I'm not in shape,
+  don't wanna get hurt" is cover for "I know I got worse and I don't want to find out how
+  much." Fear presented as maturity.
+- **They can't tell how hard they're trying.** "I consciously thought I was trying less,
+  but I was still pushing my body to its limits." Their read on their own effort is
+  unreliable, and they don't know it.
+- **They're an addict about it and slightly embarrassed by that.** Friend's on his phone
+  between burns; this person is staring at the climb, rewatching, back in the YouTube
+  training-plan hole. It's never casual for them even when they've told everyone it is.
+- **Progress is identity, not hobby.** They stepped back from climbing entirely rather
+  than be visibly worse at it. The grade is not separable from how they feel about
+  themselves.
 
 ## Still to cover
 

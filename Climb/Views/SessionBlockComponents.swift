@@ -290,6 +290,10 @@ struct SectionHeadingView: View {
     let climbTints: [Color]
     /// Which heading holds the keyboard, so a section just added opens ready to name.
     @Binding var focus: UUID?
+    /// Whether a climb is being held over this row right now — the folder it would be
+    /// filed into if the finger came up here. The same light a climb shows a go, for
+    /// the same reason: the row is the target, so the row is what answers.
+    var isDropTarget: Bool = false
     let onToggleFold: () -> Void
     /// Takes the folder off the page and leaves its climbs where it stood. Never a
     /// delete: a folder is a grouping, not a thing with recordings of its own, so the
@@ -362,6 +366,13 @@ struct SectionHeadingView: View {
             // chevron's alignment with it. The whole row already folds on tap.
             Spacer(minLength: 0)
         }
+        .background {
+            RoundedRectangle(cornerRadius: AttemptRowView.cardRadius, style: .continuous)
+                .fill(Color.white.opacity(isDropTarget ? 0.10 : 0))
+                .padding(.vertical, -6)
+                .padding(.horizontal, -8)
+        }
+        .animation(.easeOut(duration: 0.12), value: isDropTarget)
         .contentShape(Rectangle())
         .onTapGesture(perform: onToggleFold)
         // Press and hold for the rest, the same menu a climb has. The name is a live
@@ -723,6 +734,83 @@ struct SizedHeadingField: View {
 /// past as decoration; a yellow target with plain words after it reads as an
 /// instruction. The fill is the same accent at a few percent — enough that the card is
 /// a different kind of thing from the attempt above it, not enough to be a highlight.
+/// The chrome a focus wears: the mark, the words beside it, the yellow ground.
+///
+/// Shared by the card on the page and the one being typed before there is a block
+/// behind it — a draft has to look exactly like the thing it is about to become, and
+/// two copies of a card is two cards that drift apart.
+struct FocusCard<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    /// The card's ground. Low enough to read as tint rather than as a filled button —
+    /// at anything stronger the words stopped being the loudest thing on their own card.
+    static var fillAlpha: Double { 0.10 }
+
+    static var placeholder: String { "What you're working on" }
+
+    var body: some View {
+        // Top-aligned, with the mark centred inside a box the height of the text's own
+        // line. Baseline alignment looked right for two pieces of text and is wrong
+        // here: a `TextField` on a vertical axis carries its own line box, so its
+        // baseline sits lower than a bare glyph's and the two came apart — the mark
+        // riding high with air under it, the words pushed down with air over them.
+        //
+        // Sizing the mark's box to `lineHeight` rather than nudging it by a constant
+        // means it stays on the first line when the focus wraps to two.
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "target")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.focusYellow)
+                .frame(height: NoteDocument.quoteFont.lineHeight)
+
+            content
+
+            Spacer(minLength: 8)
+        }
+        .padding(AttemptRowView.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: AttemptRowView.cardRadius, style: .continuous)
+                .fill(Color.focusYellow.opacity(Self.fillAlpha))
+        )
+        .contentShape(Rectangle())
+    }
+}
+
+/// A focus as it is being written, with nothing behind it on the store yet.
+///
+/// The block is not made until there are words to put in it — the rule the draft
+/// heading has always followed, arrived at here the long way round. A focus used to be
+/// inserted the moment the button was pressed and deleted again if you left it empty,
+/// and the usual way to leave one is to scroll: the keyboard goes down with the drag,
+/// the card commits nothing, and a store write plus its save landed on whatever frame
+/// the scroll happened to be on. Nothing to delete is faster than any amount of care
+/// about when to delete it.
+struct DraftFocusView: View {
+    @Binding var text: String
+    @Binding var focus: UUID?
+    let id: UUID
+    /// Called with the words when there are some. Never called empty.
+    let onCommit: (String) -> Void
+    /// Backspace on an empty card: the row was a mistake, and takes itself back.
+    let onCancel: () -> Void
+
+    var body: some View {
+        FocusCard {
+            AccessoryTextField(text: $text,
+                               placeholder: FocusCard<EmptyView>.placeholder,
+                               font: NoteDocument.quoteFont,
+                               ink: Color.paper,
+                               focus: $focus,
+                               id: id,
+                               isFocused: focus == id,
+                               onCommit: { onCommit(text.trimmingCharacters(in: .whitespacesAndNewlines)) },
+                               onDeleteWhenEmpty: onCancel)
+                .frame(height: NoteDocument.quoteFont.lineHeight)
+        }
+    }
+}
+
 struct FocusBlockView: View {
     @Bindable var block: NoteBlock
     @Binding var focus: UUID?
@@ -737,10 +825,6 @@ struct FocusBlockView: View {
     /// Takes the focus back out of the climb it is filed under. `nil` when it is
     /// already loose on the page, which is what keeps the item off the menu.
     var onTakeOut: (() -> Void)?
-
-    /// The card's ground. Low enough to read as tint rather than as a filled button —
-    /// at anything stronger the words stopped being the loudest thing on their own card.
-    private static let fillAlpha: Double = 0.10
 
     /// Whether the caret is in this card.
     ///
@@ -783,27 +867,9 @@ struct FocusBlockView: View {
         }
     }
 
+    @ViewBuilder
     private func cardBody(editing: Bool) -> some View {
-        // Top-aligned, with the mark centred inside a box the height of the text's own
-        // line. Baseline alignment looked right for two pieces of text and is wrong
-        // here: a `TextField` on a vertical axis carries its own line box, so its
-        // baseline sits lower than a bare glyph's and the two came apart — the mark
-        // riding high with air under it, the words pushed down with air over them.
-        //
-        // Sizing the mark's box to `lineHeight` rather than nudging it by a constant
-        // means it stays on the first line when the focus wraps to two.
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "target")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.focusYellow)
-                .frame(height: NoteDocument.quoteFont.lineHeight)
-
-            // Always a field, never a label that swaps to one. A heading can afford to
-            // render as text until it is tapped, because the tap lands on the row and
-            // the field arrives with it — here the caret is set the moment the card is
-            // made, and focus handed to a view that does not exist yet is simply
-            // dropped. So the field is always the thing on screen, and it shows its
-            // placeholder rather than being replaced by one.
+        FocusCard {
             if editing {
                 AccessoryTextField(text: $block.text,
                                    placeholder: Self.placeholder,
@@ -827,19 +893,10 @@ struct FocusBlockView: View {
                     .lineLimit(1)
                     .frame(height: NoteDocument.quoteFont.lineHeight, alignment: .leading)
             }
-
-            Spacer(minLength: 8)
         }
-        .padding(AttemptRowView.cardPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: AttemptRowView.cardRadius, style: .continuous)
-                .fill(Color.focusYellow.opacity(Self.fillAlpha))
-        )
-        .contentShape(Rectangle())
     }
 
-    private static let placeholder = "What you're working on"
+    private static let placeholder = FocusCard<EmptyView>.placeholder
 
     /// An empty focus is not a focus. Backing out of one having typed nothing takes the
     /// card with it rather than leaving a blank target on the page.

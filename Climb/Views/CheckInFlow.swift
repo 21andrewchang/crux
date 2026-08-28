@@ -105,8 +105,7 @@ struct CheckInFlow: View {
 
     private func questionScreen(_ field: CheckIn.Field) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(field.prompt)
-                .font(.largeTitle.weight(.semibold))
+            prompt()
                 .padding(.top, 48)
                 .padding(.bottom, 28)
 
@@ -131,6 +130,27 @@ struct CheckInFlow: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             .padding(.bottom, 72)
         }
+    }
+
+    /// The question, in a slot as tall as the longest question in the set.
+    ///
+    /// Every question is stacked here and only the current one is drawn, so the block
+    /// measures to the tallest of them whichever one is showing. The five rows below it
+    /// then start at the same line on every screen: without this, a question that wraps
+    /// to two lines pushed the whole answer block down, and answering five questions in
+    /// a row meant the option you were aiming at moved between taps.
+    private func prompt() -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(CheckIn.fields.enumerated()), id: \.offset) { position, question in
+                Text(question.prompt)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // Hidden rather than absent: the tallest question has to lay out to
+                    // reserve its height, and only the one being asked is inked in.
+                    .opacity(position == index ? 1 : 0)
+                    .accessibilityHidden(position != index)
+            }
+        }
+        .font(.largeTitle.weight(.semibold))
     }
 
     /// The same row the quiz uses, so a choice looks like a choice everywhere in the

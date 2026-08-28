@@ -37,8 +37,34 @@ struct SessionBlockView: View {
     /// leave the page to add a row to the page, you cannot see where the row will land,
     /// and committing is a trip to a toolbar while your hands are on the keyboard.
     @Binding var draftKind: NoteBlock.Kind?
-    /// Writes the draft for real. Called only when there is a name to write.
-    var onCreateDraft: (NoteBlock.Kind, String) -> Void
+    /// The same answer as `draftKind`, as an object — see `commitDraft`, which is the
+    /// one place that has to be able to trust it.
+    let draftBox: DraftBox
+    /// The words typed into that row so far. The note owns them — see
+    /// `SessionDetailView.draftText` — because the bar has to be able to finish a draft
+    /// from outside the page: pressing the camera with a focus half-written has to land
+    /// the card before the camera opens, and words the page keeps to itself are words a
+    /// button press can only throw away.
+    @Binding var draftName: String
+    /// The climb the open draft belongs under — the one the caret was in when the bar
+    /// was pressed.
+    ///
+    /// A draft used to be drawn at the foot of the page always, whatever you were doing
+    /// when you asked for it. For a climb that is right: a new problem comes after the
+    /// last one. For a focus it is two bugs in one. The card appeared a screenful away
+    /// from the climb it was about, so the keyboard dropped rather than travelling to a
+    /// row nothing had built yet — press Focus while naming a climb and the note simply
+    /// went quiet. And what it committed to landed under the *last* climb on the page
+    /// rather than the one you were on.
+    ///
+    /// A focus is about the go you are about to take on the climb you are on, so it is
+    /// drawn there and filed there. Nil is the foot of the page, which is where a focus
+    /// asked for with the keyboard down still belongs.
+    @Binding var draftAnchor: UUID?
+    /// Writes the draft for real: what it is, what it says, and the climb it was asked
+    /// for from — which is where a focus is filed. Called only when there is something
+    /// to write.
+    var onCreateDraft: (NoteBlock.Kind, String, NoteBlock?) -> Void
     /// Takes a climb off the page. Asked for from the heading's own menu.
     var onDeleteClimb: (NoteBlock) -> Void
     /// Takes a folder off the page and leaves its climbs where it was.
@@ -50,10 +76,10 @@ struct SessionBlockView: View {
     /// itself when nil — following the sibling `after` names, or at the head of that
     /// group when *that* is nil. The page works out where; the session owns the edit.
     var onMoveBlock: (NoteBlock, NoteBlock?, UUID?) -> Void = { _, _, _ in }
-    /// A focus just added, handed in so the card opens with the caret already in it.
-    /// Cleared as soon as it has been used: a focus you come back to later is opened by
-    /// tapping it, not by this.
-    @Binding var focusToEdit: UUID?
+    /// A row the bar has asked to put the caret in — today always the draft. Cleared as
+    /// soon as it has been used: a card you come back to later is opened by tapping it,
+    /// not by this.
+    @Binding var caretWanted: UUID?
     /// How much of the page the keyboard covers right now. The room under the last
     /// row is measured off this, the way `NoteTextView.updateBottomInset` did it —
     /// without it the page has nowhere to scroll to and the thing being typed into
@@ -98,7 +124,38 @@ struct SessionBlockView: View {
     /// id, had the write reverted, and was told to resign on the very next pass. Which
     /// is exactly the symptom: the keyboard flashing and dying, on every field, always.
     @State private var namingHeading: UUID?
-    @State private var draftName = ""
+
+    /// A row the page is still travelling to, which is therefore not allowed the caret
+    /// yet.
+    ///
+    /// Two movements in a row rather than two at once. A field taking the caret is what
+    /// raises the keyboard, and UIKit scrolls a first responder clear of the keys on its
+    /// own — so a row asked for from the bar got both: the page's own travel to the
+    /// reading strip, and UIKit's shove landing on top of it a few frames later. Two
+    /// scrolls that disagree about where the row goes read as a hiccup, because that is
+    /// what they are.
+    ///
+    /// So the travel happens first, against a page already laid out for a keyboard that
+    /// has not arrived (see `expectedKeyboard`), and the caret is handed over when the
+    /// page gets there — by which time the row is where it belongs and UIKit has nothing
+    /// left to correct.
+    ///
+    /// Only ever set for a row asked for from the bar. A row you tapped is first
+    /// responder in UIKit before SwiftUI hears about it, and holding that back would put
+    /// the keyboard straight back down.
+    @State private var seating: UUID?
+
+    /// What the rows see. The caret is held back while the page is travelling to the row
+    /// that is going to get it; writes go straight through, because a field setting this
+    /// is announcing a tap it has already taken, not asking for one.
+    private var caret: Binding<UUID?> {
+        Binding(get: { seating == nil ? namingHeading : nil },
+                set: { namingHeading = $0 })
+    }
+
+    /// How the page travels to a row it is about to put the caret in. Quick, because a
+    /// keyboard is waiting behind it.
+    private static let caretTravel: Animation = .snappy(duration: 0.26)
 
     /// The row that has just been arrived at, lit for as long as it takes to see it.
     @State private var flashing: UUID?
@@ -176,13 +233,15 @@ struct SessionBlockView: View {
     private enum Landing: Equatable {
         /// A climb — or a focus over open page — slotting in at a boundary.
         case slot(Slot)
-        /// A card joining this climb, which is the row that lights up.
+        /// A row joining the group it is dropped onto — a go onto a climb, or a climb
+        /// onto a folder. The whole heading lights up, because what is being said is
+        /// "into this", not "between these two".
         case join(UUID)
     }
     /// One id for the draft row whatever kind it is — which is what lets a folder turn
     /// into a climb without the caret, the scroll or the text going anywhere.
     ///
-    /// Not private: the bar asks for the caret by id, through `focusToEdit`, and a draft
+    /// Not private: the bar asks for the caret by id, through `caretWanted`, and a draft
     /// is one of the rows it can ask for.
     static let draftID = UUID()
 
@@ -364,6 +423,20 @@ struct SessionBlockView: View {
         return current.parent?.kind == .climb ? current.parent : nil
     }
 
+    /// The folder heading a point is on — the row itself, not the space around it.
+    ///
+    /// A hit on the row rather than the nearest boundary to it, because these two
+    /// answers mean different things: the boundary under a folder's name is "loose on
+    /// the page, below this folder", and the row is "in it". A near-miss on a boundary
+    /// is a row an inch off; a near-miss between those two is a climb that looks filed
+    /// and isn't.
+    private func folderRow(at y: CGFloat) -> NoteBlock? {
+        rows.first { block in
+            guard block.kind == .folder, let frame = rowFrames[block.id] else { return false }
+            return y >= frame.minY && y <= frame.maxY
+        }
+    }
+
     /// Where the thing in the air would land if the finger came up at this point.
     ///
     /// One hit test for the whole page rather than a drop target per row. A row-sized
@@ -373,6 +446,14 @@ struct SessionBlockView: View {
         guard let id = lifted, let block = block(id) else { return nil }
         switch block.kind {
         case .climb:
+            // On a folder's own row, the whole row lights and the climb goes *in* —
+            // the same answer a go gets over a climb, because it is the same question.
+            // It used to be boundaries all the way down, and the nearest boundary to a
+            // folder heading is the one under it: you aimed at the folder, you got a
+            // line a few points below its name, and the climb landed beside the folder
+            // rather than in it. Worse when the folder was shut, where "under it" is
+            // the only boundary there is and filing into it was simply unreachable.
+            if let folder = folderRow(at: point.y) { return .join(folder.id) }
             return nearestSlot(to: point.y).map(Landing.slot)
         case .focus:
             // The line, everywhere — never the highlight a go gets. A focus is not
@@ -421,21 +502,61 @@ struct SessionBlockView: View {
         return find(roots)
     }
 
+    /// The climb a row belongs to: itself if it is one, its parent if it is filed under
+    /// one, nothing otherwise.
+    private func enclosingClimb(of id: UUID?) -> NoteBlock? {
+        guard let id, let block = block(id) else { return nil }
+        if block.kind == .climb { return block }
+        return block.parent?.kind == .climb ? block.parent : nil
+    }
+
+    /// The climb the open draft will be filed under, if any.
+    private var draftClimb: NoteBlock? { draftAnchor.flatMap(block) }
+
+    /// Where in the drawn rows the draft sits: after the climb it belongs to and
+    /// everything already under it, or at the foot of the page when it belongs to no
+    /// climb.
+    ///
+    /// Only a focus is placed. A new climb goes where a new climb goes — after the last
+    /// one — and putting a draft heading in the middle of the page because that is where
+    /// the caret happened to be would file it inside the climb above it.
+    private var draftRowIndex: Int {
+        guard draftKind == .focus, let climb = draftClimb,
+              let start = rows.firstIndex(where: { $0.id == climb.id })
+        else { return rows.count }
+        var end = start + 1
+        while end < rows.count, isUnder(rows[end], climb) { end += 1 }
+        return end
+    }
+
+    /// Whether a row is drawn inside a group — at any depth, since a go sits under a
+    /// climb and a climb can sit under a folder.
+    private func isUnder(_ block: NoteBlock, _ group: NoteBlock) -> Bool {
+        var above = block.parent
+        while let current = above {
+            if current.id == group.id { return true }
+            above = current.parent
+        }
+        return false
+    }
+
     /// Puts down what is being held, wherever `landing` last said it would go.
     private func drop() -> Bool {
         defer { landing = nil; lifted = nil }
         guard let id = lifted, let block = block(id), let landing else { return false }
         switch landing {
-        case .join(let climbID):
-            guard let climb = self.block(climbID) else { return false }
-            onMoveBlock(block, climb, nil)
+        case .join(let groupID):
+            guard let group = self.block(groupID) else { return false }
+            // At the head of it, which is where the finger was: straight under the
+            // heading it lit up.
+            onMoveBlock(block, group, nil)
         case .slot(let slot):
             onMoveBlock(block, slot.parent.flatMap { self.block($0) }, slot.after)
         }
         return true
     }
 
-    /// Whether this climb is the one a card in the air would join.
+    /// Whether this heading is the one the row in the air would land inside.
     private func isJoinTarget(_ block: NoteBlock) -> Bool {
         landing == .join(block.id)
     }
@@ -458,6 +579,7 @@ struct SessionBlockView: View {
     private func dismissNaming() -> Bool {
         guard namingHeading != nil else { return false }
         namingHeading = nil
+        seating = nil
         return true
     }
 
@@ -629,7 +751,7 @@ struct SessionBlockView: View {
 
     private var expectedKeyboard: CGFloat {
         if keyboardHeight > 0 { return keyboardHeight }
-        return namingHeading != nil ? lastKeyboardHeight : 0
+        return namingHeading != nil || seating != nil ? lastKeyboardHeight : 0
     }
 
     /// How much of the bottom is covered: the keyboard if it is up or on its way, the
@@ -687,8 +809,16 @@ struct SessionBlockView: View {
                         row(block, previous: previous)
                             .background { frameReader(block) }
                             .background { revealFlash(block) }
+                        // A focus asked for from inside a climb is drawn there rather
+                        // than at the foot of the page — see `draftAnchor`. Everything
+                        // else still lands at the end, which is where `draftRowIndex`
+                        // puts it.
+                        if let kind = draftKind, index + 1 == draftRowIndex, draftRowIndex < rows.count {
+                            emptySpace(gap(after: block.kind, before: kind))
+                            draftRow(kind).id(Self.draftID)
+                        }
                     }
-                    if let kind = draftKind, !retiring.contains(Self.draftID) {
+                    if let kind = draftKind, draftRowIndex >= rows.count {
                         emptySpace(gap(after: rows.last?.kind, before: kind))
                         draftRow(kind).id(Self.draftID)
                     }
@@ -740,18 +870,31 @@ struct SessionBlockView: View {
                 // all `scrollTo` needs, and `CaretSeekingField` picks up the caret when
                 // the scroll puts it in a window.
                 DispatchQueue.main.async {
-                    withAnimation { proxy.scrollTo(id, anchor: stripAnchor) }
+                    withAnimation(Self.caretTravel) {
+                        proxy.scrollTo(id, anchor: stripAnchor)
+                    } completion: {
+                        // Arrived. A row that was waiting on the page to get here can
+                        // have the caret now — and the keyboard it brings with it finds
+                        // the row already sitting clear of the keys.
+                        if seating == id { seating = nil }
+                    }
                 }
             }
-            // The keyboard confirming its height. Usually this changes nothing, because
-            // the page was already laid out for it — it is here for the launch where the
-            // guess was wrong, and for a keyboard that is not the size it was last time.
+            // The keyboard confirming its height, and only ever a correction: the page
+            // was laid out for a keyboard this tall before it arrived, and the row was
+            // seated against that. A second animated scroll to a place the page is
+            // already at is the hiccup — it restarts the first one from wherever it had
+            // got to. So this fires for the launch where the guess was wrong, and for a
+            // keyboard that is not the size it was last time, and otherwise not at all.
             .onChange(of: keyboardHeight) { _, height in
                 guard height > 0 else { return }
+                let assumed = lastKeyboardHeight
                 lastKeyboardHeight = height
-                guard let id = namingHeading else { return }
+                guard height != assumed, let id = namingHeading else { return }
                 DispatchQueue.main.async {
-                    withAnimation { proxy.scrollTo(id, anchor: stripAnchor) }
+                    withAnimation(Self.caretTravel) {
+                        proxy.scrollTo(id, anchor: stripAnchor)
+                    }
                 }
             }
         }
@@ -771,6 +914,9 @@ struct SessionBlockView: View {
         .onScrollPhaseChange { _, phase in
             isScrolling = phase.isScrolling
             guard !phase.isScrolling else { return }
+            // The page has stopped, however it stopped. Belt to the completion's braces:
+            // a travel cut short by a finger still ends with a row that wants the caret.
+            seating = nil
             for id in retiring { drop(id) }
             retiring = []
         }
@@ -785,13 +931,20 @@ struct SessionBlockView: View {
         // the row keeps its name and its caret while it decides what it is going to be.
         .onChange(of: draftKind == nil) { _, gone in
             draftName = ""
-            namingHeading = gone ? nil : Self.draftID
+            // Where the caret was standing when the button was pressed, read before it
+            // is handed over to the draft. A focus asked for from inside a climb is
+            // about that climb.
+            draftAnchor = gone ? nil : enclosingClimb(of: namingHeading)?.id
+            // Only ever let go of here. Taking the caret is the bar's ask and goes
+            // through `takeCaret`, so that the travel to the row happens before the
+            // keyboard rather than under it.
+            if gone { namingHeading = nil; seating = nil }
         }
         .onPreferenceChange(RowFrames.self) { rowFrames = $0 }
-        .onChange(of: focusToEdit) { _, _ in openNewFocus() }
+        .onChange(of: caretWanted) { _, _ in takeCaret() }
         .onAppear {
             foldHaptic.prepare()
-            openNewFocus()
+            takeCaret()
         }
     }
 
@@ -865,27 +1018,92 @@ struct SessionBlockView: View {
 
     /// The thing being added: a heading row like any other, except that backing out of
     /// it writes nothing — there is no block here to delete afterwards.
+    @ViewBuilder
     private func draftRow(_ kind: NoteBlock.Kind) -> some View {
-        DraftHeadingView(name: $draftName,
-                         kind: kind,
-                         focus: $namingHeading,
-                         id: Self.draftID,
-                         // Tapping away is the same answer as backing out: an unnamed
-                         // draft never becomes anything. Deferred like an abandoned
-                         // focus, and for the same reason — the row usually goes because
-                         // the page is being scrolled, and the page has better things to
-                         // do with that frame.
-                         onCommit: { named in
-                             guard !named.isEmpty else {
-                                 retire(Self.draftID)
-                                 return
-                             }
-                             draftKind = nil
-                             onCreateDraft(kind, named)
-                         },
-                         // Backspace with nothing typed. The row goes, and there is
-                         // nothing written to undo.
-                         onCancel: { draftKind = nil })
+        // A focus is a card, not a heading — and a draft has to be the shape of the
+        // thing it becomes or you are typing into a promise.
+        if kind == .focus {
+            DraftFocusView(text: $draftName,
+                           focus: caret,
+                           id: Self.draftID,
+                           onCommit: { _ in commitDraft(kind) },
+                           onCancel: closeDraft)
+        } else {
+            DraftHeadingView(name: $draftName,
+                             kind: kind,
+                             focus: caret,
+                             id: Self.draftID,
+                             onCommit: { _ in commitDraft(kind) },
+                             // Backspace with nothing typed. The row goes, and there is
+                             // nothing written to undo.
+                             onCancel: closeDraft)
+        }
+    }
+
+    /// Leaving the draft row, however it was left.
+    ///
+    /// Written down if there is anything to write, gone if there is not — and gone is
+    /// free either way, because a draft is a row on the page and not a block in the
+    /// store. That is the whole reason a focus is drafted now rather than inserted the
+    /// moment the button is pressed: walking away costs a layout pass instead of a
+    /// delete and a save.
+    /// Takes the draft row off the page. Both halves together, always: the binding is
+    /// what the page draws from and the box is what an escaped closure can trust, and a
+    /// write to one without the other is the two of them disagreeing.
+    private func closeDraft() {
+        draftKind = nil
+        draftBox.kind = nil
+        // The words go down with the row. Left in the box they are a spent draft's
+        // text waiting for the next field to be torn down over it, and that field
+        // writes them again — see `DraftBox.text`. Cleared here rather than only in
+        // `onChange(of: draftKind == nil)`, which never runs when a draft is finished
+        // and another opened in the same breath: the kind goes nil and back inside one
+        // turn, so the page is never told it was ever gone.
+        draftBox.text = ""
+        draftName = ""
+    }
+
+    private func commitDraft(_ kind: NoteBlock.Kind) {
+        // A commit from a row that is no longer the row on the page is a ghost, and has
+        // to be refused rather than obeyed.
+        //
+        // Leaving a field is what commits it, and a field being torn down counts as
+        // leaving — which is exactly what happens when the note finishes a draft itself
+        // and immediately asks for a different one. Pressing Focus halfway through
+        // naming a climb writes the climb (`SessionDetailView.askForDraft`) and swaps
+        // the heading row for a focus card; the heading's field goes away, says on its
+        // way out that it was committed, and the climb gets written a *second* time —
+        // and the `draftKind = nil` below took the focus card down with it. Two climbs
+        // and no keyboard, from one press.
+        //
+        // The kind is the test because it is what changed: the row on the page is a
+        // focus now, and a commit still calling itself a climb belongs to a row that has
+        // already been dealt with. A change of mind between the two heading kinds never
+        // reaches here — that row keeps its field and its caret — so nothing legitimate
+        // is refused.
+        //
+        // Asked of `draftBox` and not of the binding, and that is the whole reason the
+        // box exists. This runs from a closure that escaped a body pass, and a closure
+        // that escapes carries the view struct it was made in — so `@State` read back
+        // through one is the value it had *then*. The binding here answers "climb" a
+        // frame after the note set it to "focus", which is exactly how the guard was
+        // walked straight past. Writing through it still lands, which is how the ghost
+        // went on to take the focus card down with it. A reference has no snapshot to be
+        // stale: the box is the same object whenever it is asked.
+        guard draftBox.kind == kind else { return }
+        // And the words come out of the box for exactly the same reason the kind does.
+        // A field hands over its own text as it goes, and that text is what the binding
+        // said in the body pass the closure was made in — so a row whose words have
+        // already been written down still says them, convincingly, to whoever asks
+        // next. Pressing Focus halfway through naming a climb writes the climb and
+        // opens an empty focus card under it; the card, asked what it holds, answered
+        // with the climb's name and wrote it down a second time as a focus. The box is
+        // emptied by whoever spends it, so the second answer is nothing.
+        let written = draftBox.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let under = draftClimb
+        closeDraft()
+        guard !written.isEmpty else { return }
+        onCreateDraft(kind, written, under)
     }
 
     /// A row walked away from empty, taken off the page — but never while the page is
@@ -916,30 +1134,34 @@ struct SessionBlockView: View {
     /// reachable in the seconds a scroll takes to settle, so both are checked here
     /// rather than trusted from when the queue was written.
     private func drop(_ id: UUID) {
-        guard namingHeading != id else { return }
-        if id == Self.draftID {
-            guard draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            draftKind = nil
-        } else if let block = session.blockList.first(where: { $0.id == id && !$0.isDeleted }),
-                  block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            onDeleteBlock(block)
-        }
+        guard namingHeading != id,
+              let block = session.blockList.first(where: { $0.id == id && !$0.isDeleted }),
+              block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return }
+        onDeleteBlock(block)
     }
 
-    /// Puts the caret in a row the bar has just asked for — a focus, or the draft
-    /// heading, which asks by `draftID`.
+    /// Puts the caret in the row the bar has just asked for, which asks by id.
     ///
     /// A draft asks through here rather than off `draftKind` changing, because pressing
     /// New Climb with a New Climb draft already lying on the page changes nothing about
     /// the kind and everything about where the caret should be. A value set to what it
     /// already holds says nothing; this is the ask itself, cleared once it is answered.
-    private func openNewFocus() {
-        guard let id = focusToEdit else { return }
-        focusToEdit = nil
-        // Next turn of the run loop: the block was inserted a moment ago and its card
-        // is not on screen yet, and focus handed to a view that does not exist is
-        // dropped without complaint.
-        DispatchQueue.main.async { namingHeading = id }
+    private func takeCaret() {
+        guard let id = caretWanted else { return }
+        caretWanted = nil
+        // Already the row with the caret. The draft has only changed what *kind* of row
+        // it is — New Climb into Focus — so there is nowhere to travel to, and holding
+        // the caret back for a journey of zero is not a pause, it is a dead end: the
+        // travel is started by `namingHeading` changing, `namingHeading` is not going to
+        // change, and `seating` is only ever cleared by a travel arriving. The caret
+        // would be withheld for good, and the keyboard would go down and stay down.
+        guard namingHeading != id else { return }
+        // Travelling, not yet typing. Cleared when the page arrives, which is what hands
+        // the row its caret. Set in the same breath as the row it names, so the scroll
+        // that follows knows it is a travel and not a correction.
+        seating = id
+        namingHeading = id
     }
 
     @ViewBuilder
@@ -948,8 +1170,9 @@ struct SessionBlockView: View {
         case .folder:
             SectionHeadingView(block: block,
                                isFolded: block.isFolded,
-                                 climbTints: climbTints(under: block),
-                               focus: $namingHeading,
+                               climbTints: climbTints(under: block),
+                               focus: caret,
+                               isDropTarget: isJoinTarget(block),
                                onToggleFold: { toggleFold(block) },
                                onUngroup: { onUngroupSection(block) })
         case .climb:
@@ -958,7 +1181,7 @@ struct SessionBlockView: View {
                              isFolded: block.isFolded,
                              // A climb straight under its section keeps the room the
                              // section already left; anything else gets the gap.
-                             focus: $namingHeading,
+                             focus: caret,
                              isDropTarget: isJoinTarget(block),
                              onRecord: { onRecord(block) },
                              onToggleFold: { toggleFold(block) },
@@ -997,7 +1220,7 @@ struct SessionBlockView: View {
             }
         case .focus:
             FocusBlockView(block: block,
-                           focus: $namingHeading,
+                           focus: caret,
                            lifted: $lifted,
                            // Asked for — from the menu, or by backspacing an empty one —
                            // so it happens now. Only walking away is deferred.

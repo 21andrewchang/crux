@@ -43,7 +43,10 @@ struct NoteHeader: View {
     /// What the name says while it is unwritten — the walkthrough asks for one
     /// particular name, so during it the field shows that name.
     let placeholder: String
-    @FocusState.Binding var isTitleFocused: Bool
+    /// Whether the name holds the keyboard. A plain binding rather than `@FocusState`:
+    /// the field is UIKit now, so that it can carry the bar (see `AccessoryTextView`),
+    /// and `.focused()` reaches nothing in there.
+    @Binding var isTitleFocused: Bool
     /// Where the head of the note comes to when it is resting, in screen coordinates,
     /// so every page can start its text on that exact line. Handed back as a position
     /// rather than a height because the page has its own idea of where the safe area
@@ -116,15 +119,29 @@ struct NoteHeader: View {
         Binding { session.title } set: { session.title = NoteDocument.capitalizedName($0) }
     }
 
+    /// The one field in the app that wraps, and — until it was this — the one the
+    /// keyboard came up over with no bar on it. A SwiftUI `TextField` has nowhere to
+    /// hang an `inputAccessoryView`, so naming the session put the four buttons you are
+    /// about to need *under* the keyboard instead of riding up with it. See
+    /// `AccessoryTextView`.
     private var titleField: some View {
-        TextField(text: title, axis: .vertical) {
-            Text(placeholder)
+        ZStack(alignment: .topLeading) {
+            // Drawn here rather than by the field: a text view has no notion of a
+            // placeholder, and this one is a piece of the header's typography.
+            if session.title.isEmpty {
+                Text(placeholder)
+                    .font(Font(Self.titleFont))
+                    .foregroundStyle(Color(uiColor: .placeholderText))
+                    .allowsHitTesting(false)
+            }
+            AccessoryTextView(text: title,
+                              font: Self.titleFont,
+                              isFocused: $isTitleFocused)
         }
-        .font(.system(size: 34, weight: .bold))
-        .textInputAutocapitalization(.words)
-        .submitLabel(.done)
-        .focused($isTitleFocused)
-        .tint(.white)
         .padding(.horizontal, 16)
     }
+
+    /// One font for the name and for the placeholder standing where it will be, so the
+    /// two land on the same line to the pixel.
+    private static let titleFont = UIFont.systemFont(ofSize: 34, weight: .bold)
 }

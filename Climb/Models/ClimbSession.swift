@@ -112,6 +112,21 @@ final class ClimbSession {
         set { attempts = newValue }
     }
 
+    /// The goes that still exist. Every count the user is shown runs through this, so
+    /// a row, the review page's tiles and the cadence grid never disagree about how
+    /// many times you pulled on.
+    var liveAttempts: [Attempt] {
+        attemptList.filter { $0.deletedAt == nil }
+    }
+
+    /// Whether anything actually happened here — a clock that started, or a go
+    /// recorded. Deliberately the same test the cadence grid uses to call a day
+    /// trained: a note you wrote and never climbed is a note, and a square that says
+    /// otherwise is the chart lying about the one thing it exists to say.
+    var didTrain: Bool {
+        startedAt != nil || !liveAttempts.isEmpty
+    }
+
     init(createdAt: Date = Date()) {
         self.id = UUID()
         self.createdAt = createdAt

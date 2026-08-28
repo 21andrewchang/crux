@@ -30,8 +30,11 @@ struct SessionDetailView: View {
     /// The check-in, back over the note — what tapping the card on the check-in page
     /// asks for, when you want to change an answer or read what you said.
     @State private var isCheckingIn = false
-    /// The name in the header, which is the session's rather than any page's.
-    @FocusState private var isTitleFocused: Bool
+    /// The name in the header, which is the session's rather than any page's. Plain
+    /// state rather than `@FocusState` because the field is UIKit — that is what lets it
+    /// carry the bar over the keyboard like every other field in the note. See
+    /// `AccessoryTextView`.
+    @State private var isTitleFocused = false
 
     /// How far the open page is scrolled, which is how far the head of the note has
     /// been carried up with it. Its own object rather than a `@State` number so a
@@ -60,8 +63,29 @@ struct SessionDetailView: View {
     /// block. One value rather than a flag each, so pressing the other button turns the
     /// row you are typing into rather than opening a second one beside it.
     @State private var draftKind: NoteBlock.Kind?
+    /// What the draft row is, again, as an object.
+    ///
+    /// Not redundancy for its own sake. A closure that escapes a body pass carries the
+    /// view struct it was made in, and `@State` read back through one of those answers
+    /// with the value it had when the closure was made — writes still land, reads go
+    /// stale. The commit a text field fires as it is torn down is exactly such a read,
+    /// and it is the one that has to be able to tell "the row I belong to is gone" from
+    /// "I am the row". A reference has no snapshot: whoever holds the box sees now.
+    @State private var draftBox = DraftBox()
+    /// What is typed into that row so far. Held here rather than inside the page for
+    /// the same reason the kind is: the bar's buttons act on the draft from outside it.
+    /// Pressing the camera with a focus half-written has to be able to finish the card
+    /// before the camera opens — see `finishDraft` — and a value the page owns
+    /// privately is one the bar can only clear by throwing away, which is a written
+    /// focus lost to a button press.
+    @State private var draftText = ""
+    /// The climb the open draft belongs under — the row the caret was in when the bar
+    /// was pressed. Written by the page, which is the only thing that knows where the
+    /// caret was; read here, because the camera can finish a draft the page never got
+    /// to. Nil is the foot of the note.
+    @State private var draftAnchor: UUID?
     /// A focus just written, handed to the page so its card opens with the caret in it.
-    @State private var focusToEdit: UUID?
+    @State private var caretWanted: UUID?
     /// A climb named in that sheet and headed for the camera. The block is made when
     /// the recording lands, so backing out of the camera leaves nothing behind.
     @State private var pendingNewClimbName: String?
@@ -91,6 +115,11 @@ struct SessionDetailView: View {
     /// attempt it just opened must not open it again.
     @State private var didLand = false
 
+    /// Which of the bar's four buttons are live yet — see `TutorialGate`. One per note,
+    /// built as the note opens, because dev mode's answer depends on whether the note
+    /// was empty when it was reached rather than on what it says a minute later.
+    @State private var gate: TutorialGate
+
 
     init(session: ClimbSession,
          startsEditing: Bool = false,
@@ -115,6 +144,7 @@ struct SessionDetailView: View {
         // written on rather than where a session would start.
         _tab = State(initialValue: opening?.tab ?? Self.openingTab(for: session))
         _pendingReveal = State(initialValue: opening?.reveal)
+        _gate = State(initialValue: TutorialGate())
     }
 
     /// Where the note opens. The walkthrough owns the main page; a finished session
@@ -123,8 +153,13 @@ struct SessionDetailView: View {
         return session.endedAt != nil ? .review : .warmUp
     }
 
-    /// The page holding the keyboard, if the note is being typed in at all.
-    private var isEditing: Bool { focusedTab != nil }
+    /// Whether the note is being typed in at all — a page, or the name above them.
+    ///
+    /// The name counts. It is the field the keyboard comes up on first, and everything
+    /// that answers the keyboard rising reads this: the bar swap, and where the global
+    /// timer capsule sits. While it did not count, naming a session raised the keyboard
+    /// over a bar that stayed parked underneath it.
+    private var isEditing: Bool { focusedTab != nil || isTitleFocused }
 
     /// The top of the note's tree — what an attempt's climb, and so its number within
     /// that climb, is read off.
@@ -156,6 +191,36 @@ struct SessionDetailView: View {
     /// deleting is the place a duplicate would show itself, so all of them go.
     private func attemptBlocks(for id: UUID) -> [NoteBlock] {
         attemptRows.filter { $0.attempt?.id == id }
+    }
+
+    /// What the reveal reads the note for — see `TutorialGate`. Named climbs anywhere
+    /// on the note, and whether any focus on it has words in it.
+    ///
+    /// One walk for both, and only while there is still a button left to hand over:
+    /// past that the ladder is finished and this is never called again, so the cost of
+    /// it belongs to the first session and to nothing else.
+    private var gateReading: (climbs: Int, focus: Bool) {
+        var climbs = 0
+        var focus = false
+        func walk(_ blocks: [NoteBlock]) {
+            for block in blocks where !block.isDeleted {
+                let written = !block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if block.kind == .climb, written { climbs += 1 }
+                if block.kind == .focus, written { focus = true }
+                walk(block.orderedChildren)
+            }
+        }
+        walk(rootBlocks)
+        return (climbs, focus)
+    }
+
+    /// The one value the reveal watches. Constant — and free — once the ladder is done,
+    /// which matters because this is read on every pass through `body`, and `body` runs
+    /// on scroll.
+    private var gateSignature: String {
+        guard !gate.isFinished else { return "" }
+        let reading = gateReading
+        return "\(reading.climbs)|\(reading.focus)|\(draftKind?.rawValue ?? "")|\(draftText.isEmpty)"
     }
 
     /// Takes a block out of the tree and then deletes it, in that order.
@@ -202,6 +267,30 @@ struct SessionDetailView: View {
         }
         .background(Color.black)
         .background(BarParkAnchor(model: barPark))
+        // What the bar over the keyboard does, for whichever field on the note is being
+        // typed into. Over the whole note rather than over the pages: the name at the
+        // top is a field too, and it is a sibling of the pages rather than inside one.
+        // Applied to the pages alone, the header's field read the default actions — a
+        // `NoteBarActions()` with no stopwatch in it, which `makeNoteAccessory` answers
+        // with nothing at all — so naming a session raised a bare keyboard however
+        // carefully the field was built to carry a bar.
+        .environment(\.noteBarActions, NoteBarActions(
+            stopwatch: stopwatch,
+            onAddClimb: { askForDraft(.climb) },
+            onAddSection: { askForDraft(.folder) },
+            onStartAttempt: startAttempt,
+            onAddFocus: { askForDraft(.focus) },
+            gate: gate))
+        // The reveal, re-read from the note rather than driven by the taps that changed
+        // it — so a button is live because the thing it was waiting for is written down.
+        // `initial` because a note opened with two climbs already in it must arrive with
+        // the folder button lit rather than waiting for the next keystroke.
+        .onChange(of: gateSignature, initial: true) { _, _ in
+            guard !gate.isFinished else { return }
+            gate.draft(kind: draftKind, text: draftText)
+            let reading = gateReading
+            gate.read(namedClimbs: reading.climbs, hasWrittenFocus: reading.focus)
+        }
         // The timer renders globally, above the navigation stack
         // (SessionListView); this page mirrors the state it positions itself
         // off, and wires the keyboard swap: the global capsule gets the same
@@ -260,7 +349,16 @@ struct SessionDetailView: View {
         // through a page's editor.
         // Focusing the title is the one thing that summons the stray bar, so it is
         // swept the moment the header takes or gives up the keyboard as well.
-        .onChange(of: isTitleFocused) { _, _ in sweepStrayBars(after: 0.4) }
+        .onChange(of: isTitleFocused) { _, focused in
+            // The name is a field like any other now, so the bar answers it like any
+            // other: the clone comes up with the keyboard and the parked chrome gets
+            // out from under it. The keyboard notification asks for the lift too, but
+            // focus can arrive after the keyboard is already up — dismissing the attempt
+            // sheet hands it straight back — and the notification has been and gone.
+            barModel.isEditing = isEditing
+            if focused { barPark.lift() }
+            sweepStrayBars(after: 0.4)
+        }
         .onChange(of: session.title) {
             // A title is one line. `axis: .vertical` lets it wrap, which also lets
             // Return put a break in it — so the break is taken as the Done it meant.
@@ -477,12 +575,49 @@ struct SessionDetailView: View {
                 set: { draftKind = $0 })
     }
 
-    /// The same, for the focus handed over to be opened with the caret in it. Scoped
-    /// for a second reason too: both pages clear it on sight, and the one without the
-    /// block would get there first and clear it out from under the one that has it.
-    private func draftFocus(on page: NoteTab) -> Binding<UUID?> {
-        Binding(get: { tab == page ? focusToEdit : nil },
-                set: { focusToEdit = $0 })
+    /// The draft's words, scoped the same way and for the same reason — the page that
+    /// is not holding the draft must not be able to clear what the page that is has
+    /// typed into it.
+    private func draftWords(on page: NoteTab) -> Binding<String> {
+        Binding(get: { tab == page ? draftText : "" },
+                // Both, always. The state is what the page draws from; the box is what
+                // a commit fired by a field on its way out is allowed to believe — see
+                // `DraftBox.text`. Every keystroke comes through here, so this is the
+                // one place the two can be kept from drifting.
+                set: { if tab == page { draftText = $0; draftBox.text = $0 } })
+    }
+
+    /// And the climb it belongs under, scoped the same way.
+    private func draftUnder(on page: NoteTab) -> Binding<UUID?> {
+        Binding(get: { tab == page ? draftAnchor : nil },
+                set: { if tab == page { draftAnchor = $0 } })
+    }
+
+    /// The climb the open draft will be filed under. Nil is the foot of the note, which
+    /// is what a focus asked for with the keyboard down gets.
+    private var draftClimb: NoteBlock? {
+        guard let draftAnchor else { return nil }
+        return rootBlocks.isEmpty ? nil : findBlock(draftAnchor)
+    }
+
+    /// The block an id names, anywhere in the note.
+    private func findBlock(_ id: UUID) -> NoteBlock? {
+        func walk(_ blocks: [NoteBlock]) -> NoteBlock? {
+            for block in blocks where !block.isDeleted {
+                if block.id == id { return block }
+                if let hit = walk(block.orderedChildren) { return hit }
+            }
+            return nil
+        }
+        return walk(rootBlocks)
+    }
+
+    /// The same, for the row the bar has asked to put the caret in. Scoped for a second
+    /// reason too: both pages clear it on sight, and the one that was not asked would get
+    /// there first and clear it out from under the one that was.
+    private func caret(on page: NoteTab) -> Binding<UUID?> {
+        Binding(get: { tab == page ? caretWanted : nil },
+                set: { caretWanted = $0 })
     }
 
     /// One page. Three of the four are editors; the review is not a document at all —
@@ -518,9 +653,15 @@ struct SessionDetailView: View {
                     editedAttemptID = id
                 },
                 draftKind: draft(on: page),
-                onCreateDraft: { kind, name in
-                    if kind == .climb { makeClimbBlock(named: name) }
-                    else { addSectionBlock(named: name) }
+                draftBox: draftBox,
+                draftName: draftWords(on: page),
+                draftAnchor: draftUnder(on: page),
+                onCreateDraft: { kind, name, under in
+                    switch kind {
+                    case .climb: makeClimbBlock(named: name)
+                    case .focus: addFocusBlock(named: name, under: under)
+                    default: addSectionBlock(named: name)
+                    }
                 },
                 onDeleteClimb: { askToDeleteClimb($0) },
                 onUngroupSection: { ungroupSection($0) },
@@ -534,7 +675,7 @@ struct SessionDetailView: View {
                         moveBlock(block, into: parent, after: after)
                     }
                 },
-                focusToEdit: draftFocus(on: page),
+                caretWanted: caret(on: page),
                 keyboardHeight: keyboardHeight,
                 onScroll: { pageScrolled($0, from: page) },
                 // Only the page it names. The pager builds all four, and a reveal
@@ -543,14 +684,6 @@ struct SessionDetailView: View {
                 reveal: page == tab ? pendingReveal : nil,
                 onRevealed: { pendingReveal = nil }
             )
-            // What the bar over the keyboard does, for whichever field on this page is
-            // being typed into.
-            .environment(\.noteBarActions, NoteBarActions(
-                stopwatch: stopwatch,
-                onAddClimb: { askForDraft(.climb) },
-                onAddSection: { askForDraft(.folder) },
-                onStartAttempt: startAttempt,
-                onAddFocus: addFocusBlock))
         } else {
             // The check-in, and the only page left that is neither a document nor
             // counted: one card, hosted directly. See `CheckInPage`.
@@ -581,6 +714,16 @@ struct SessionDetailView: View {
     /// Split out of `body` purely for the type-checker: inlined, the toolbar's
     /// branches plus the sized glyphs push the one-expression body past what it
     /// will solve in reasonable time.
+    /// How far down a bar mark is drawn while the reveal is still holding it back.
+    ///
+    /// The system bar will not be told this with a modifier: it re-renders a toolbar
+    /// item's label its own way, and an `.opacity` on the button is discarded along with
+    /// a `.font`. The fade is baked into the raster instead — which is exactly what
+    /// `systemBarGlyph`'s `opacity` is for, and the reason it exists at all.
+    private func lockedFade(_ tool: TutorialGate.Tool) -> Double {
+        gate.isLit(tool) ? 1 : TutorialGate.lockedOpacity
+    }
+
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         // Onboarding owns both corners itself — back to the quiz, and Skip/Done — so
@@ -634,16 +777,17 @@ struct SessionDetailView: View {
                 Label { Text("New Folder") } icon: {
                     // A folder, not "AA": a section is a group of climbs, and the old
                     // mark named the typographic operation that happened to make one.
-                    systemBarGlyph("folder.fill")
+                    // Dark until the reveal hands it over — see `TutorialGate`. The
+                    // folder is last of the four: it groups climbs, so it waits for the
+                    // second one. The fade is drawn INTO the raster because an
+                    // `.opacity` on a toolbar item never reaches its mark — see
+                    // `systemBarGlyph`.
+                    systemBarGlyph("folder.fill", opacity: lockedFade(.folder))
                 }
             }
             .labelStyle(.iconOnly)
             .dampedToolbarMorph()
-            // Darkened out while the tutorial's walkthrough is still working up to
-            // them — see `TutorialGuide`. Both bars dim the same buttons, so the
-            // keyboard swap lands on the same pill either way. Held back by hit
-            // testing rather than `disabled`, which the system dims a second time
-            // on top of ours and would leave this bar darker than the clone.
+            .allowsHitTesting(gate.isLit(.folder))
             Button {
                 askForDraft(.climb)
             } label: {
@@ -652,28 +796,37 @@ struct SessionDetailView: View {
                     // so the button shows the thing it makes. The rest of this bar
                     // names nouns too — a section is `textformat.size`, a go is a
                     // camera — and `plus` was the one verb in the row.
-                    systemBarGlyph("circle.fill")
+                    // Live from the very first launch: on a first session it is the
+                    // only thing on the screen that answers a tap, which is the whole
+                    // instruction.
+                    systemBarGlyph("circle.fill", opacity: lockedFade(.climb))
                 }
             }
             .labelStyle(.iconOnly)
             .dampedToolbarMorph()
+            .allowsHitTesting(gate.isLit(.climb))
             Button(action: startAttempt) {
                 Label { Text("Record Attempt") } icon: {
-                    systemBarGlyph("video.fill")
+                    systemBarGlyph("video.fill", opacity: lockedFade(.attempt))
                 }
             }
             .labelStyle(.iconOnly)
             .dampedToolbarMorph()
+            .allowsHitTesting(gate.isLit(.attempt))
             // Last in the group, past the camera: a focus is what you set once the go
             // is behind you and you are sitting the rest out, so it sits at the end of
             // the row rather than in the middle of the things you reach for first.
-            Button(action: addFocusBlock) {
+            Button { askForDraft(.focus) } label: {
                 Label { Text("New Focus") } icon: {
-                    systemBarGlyph("target")
+                    // Second of the four, ahead of the camera: `FocusBanner` draws
+                    // over the camera preview, so learning it first is what puts a
+                    // focus over the first go anyone ever records.
+                    systemBarGlyph("target", opacity: lockedFade(.focus))
                 }
             }
             .labelStyle(.iconOnly)
             .dampedToolbarMorph()
+            .allowsHitTesting(gate.isLit(.focus))
         }
         ToolbarSpacer(.flexible, placement: .bottomBar)
         ToolbarItem(placement: .bottomBar) {
@@ -913,50 +1066,69 @@ struct SessionDetailView: View {
     /// Whatever it lands in is opened. A card filed into something folded is a button
     /// that does nothing you can see, which is how the note came to be collecting blank
     /// targets inside a fold: nothing appeared, so you pressed again.
-    /// Asks the open page for a draft heading of this kind, with the caret in it.
+    /// Asks the open page for a draft row of this kind — a heading, or a focus card —
+    /// with the caret in it.
     ///
-    /// Two asks, not one. A draft that has been scrolled away from stays on the page
-    /// unnamed, so pressing the same button again means "put me back in it" — and
-    /// setting `draftKind` to the kind it already holds tells the page nothing. The
-    /// caret is asked for separately, by the draft's own id.
+    /// Two asks, not one. Pressing a button while its own draft is already open means
+    /// "put me back in it", and setting `draftKind` to the kind it already holds tells
+    /// the page nothing. The caret is asked for separately, by the draft's own id.
+    ///
+    /// One draft between the three of them: pressing Focus with a New Climb open is the
+    /// change of mind those two buttons already handle between themselves. Nothing is
+    /// lost by it — a draft has nothing written behind it.
     private func askForDraft(_ kind: NoteBlock.Kind) {
+        // Focus is the one button that is not a change of mind about the row being
+        // typed into. New Climb and New Folder swap what the row is going to be and
+        // keep the name — you are still deciding what you are writing. Focus is the
+        // thing that comes *after* a climb: it is about the go you are about to take on
+        // it, so it cannot be that climb instead. Pressing it halfway through naming a
+        // problem used to turn the name into the focus and lose the climb entirely.
+        //
+        // So the climb is written first, with the words already in the field, and the
+        // card opens filed under it — the sequence you were going to type out anyway,
+        // in one press. An empty row has nothing to write and goes on being a change of
+        // mind.
+        // An empty row has nothing to write and goes on being a change of mind, so it
+        // is never finished — finishing it would take the row down and put it straight
+        // back up, which is a keyboard blink for no reason.
+        if kind == .focus, let open = draftKind, open != .focus,
+           !draftBox.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let climb = finishDraft() {
+            draftAnchor = climb.id
+        }
         draftKind = kind
-        focusToEdit = SessionBlockView.draftID
+        draftBox.kind = kind
+        caretWanted = SessionBlockView.draftID
     }
 
-    private func addFocusBlock() {
-        // A draft open when this is pressed is the same change of mind New Folder and
-        // New Climb already handle between themselves: you meant a focus, not that. The
-        // draft has nothing written behind it, so it simply goes — leaving it would put
-        // an empty heading on the page beside the card you actually asked for.
-        draftKind = nil
-        // One empty focus at a time. A card with nothing written in it is not a focus
-        // yet, so a second press means "where did the last one go", not "give me
-        // another": the one already made comes down to where this one would go and
-        // takes the caret. Any others left blank go with it — they draw a target and
-        // stand for nothing, and the only way to have collected them was the bug above.
-        let blanks = focusBlocks(on: blockTab).filter { !written($0) }
-        for stray in blanks.dropLast() { remove(stray) }
-
-        let block: NoteBlock
-        if let reused = blanks.last {
-            detach(reused)
-            block = reused
-        } else {
-            block = NoteBlock(kind: .focus, tab: blockTab)
-            modelContext.insert(block)
-        }
-        let parent = lastClimbBlock
-        // Ordered while it is out of the tree, so the end of the group is measured
-        // against everything except the card being put there.
-        block.order = endOrder(under: parent)
-        block.tab = blockTab
+    /// Writes a focus onto the page. Called only once there are words in it — an empty
+    /// one never becomes a block at all, the same rule a heading follows.
+    ///
+    /// It used to be inserted the moment the button was pressed and deleted again if you
+    /// left it empty. The usual way to leave one is to scroll away: the keyboard goes
+    /// down with the drag, the card commits nothing, and a store write plus its save
+    /// landed on whatever frame the scroll happened to be on — a hitch you could feel
+    /// for the length of it. There was a whole apparatus for reusing the blanks that
+    /// left behind, too. Nothing to delete is faster than any amount of care about when
+    /// to delete it. See `DraftFocusView`.
+    private func addFocusBlock(named text: String, under climb: NoteBlock? = nil) {
+        // The climb the card was asked for from, when it was asked for from inside one
+        // — a focus set while you are looking at a problem is about that problem. The
+        // last climb on the page is the fallback and used to be the only answer, which
+        // filed a focus written halfway up the note under whatever happened to be at the
+        // bottom of it.
+        let parent = climb ?? lastClimbBlock
+        // Ordered before it is in the tree, so the end of the group is measured against
+        // everything except the card being put there.
+        let block = NoteBlock(kind: .focus, tab: blockTab,
+                              order: endOrder(under: parent), text: text)
+        modelContext.insert(block)
         block.parent = parent
         // A child reaches the session through its parent; only a root holds it itself.
         block.session = parent == nil ? session : nil
         reveal(parent)
         saveChanges()
-        focusToEdit = block.id
+        Haptics.selection()
     }
 
     /// Opens everything a block is filed inside, so a card put there is on the page
@@ -1036,7 +1208,10 @@ struct SessionDetailView: View {
         // Dropped onto a climb that is shut, the card would land somewhere you cannot
         // see it. Opening the climb is the only answer the page can give: you put it
         // there, so it shows you where "there" is.
-        if parent?.kind == .climb { parent?.isFolded = false }
+        // Whatever it landed in opens, so you can see it land. A folder shut when a
+        // climb was dropped onto it would otherwise swallow the climb whole: the row
+        // lights up, the finger comes up, and nothing on the page has visibly changed.
+        if parent?.groups == true { parent?.isFolded = false }
         saveChanges()
         Haptics.selection()
     }
@@ -1123,7 +1298,41 @@ struct SessionDetailView: View {
             )
             }
 
+    /// Puts down whatever draft row is open, the way tapping away from it would.
+    ///
+    /// Written, it lands on the page; empty, it simply goes. Pressing the camera with a
+    /// half-written focus up is the ordinary way round: you decide the thing, then you
+    /// film the go — so the card has to be on the page before the camera covers it. And
+    /// an empty one has to go, or it comes back from the camera still sitting there,
+    /// an unfilled row above the go you just took.
+    /// Hands back the climb it wrote, when it wrote one — so whatever asked for the
+    /// draft to be finished can go on to file something under it.
+    @discardableResult
+    private func finishDraft() -> NoteBlock? {
+        guard let kind = draftKind else { return nil }
+        // The box, not the state — the words are read here the way the kind is, and
+        // emptied in the same breath, so a row finished from outside cannot be finished
+        // a second time by the field it left behind.
+        let written = draftBox.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let under = draftClimb
+        draftKind = nil
+        draftBox.kind = nil
+        draftBox.text = ""
+        draftText = ""
+        guard !written.isEmpty else { return nil }
+        switch kind {
+        // Title-cased on the way in, the same as the draft row itself does it — the
+        // words take the same path whichever side of the page finishes them.
+        case .climb: return makeClimbBlock(named: NoteDocument.capitalizedName(written))
+        case .focus: addFocusBlock(named: written, under: under)
+        default: addSectionBlock(named: NoteDocument.capitalizedName(written))
+        }
+        return nil
+    }
+
     private func startAttempt() {
+        // Whatever was being typed is finished first — see `finishDraft`.
+        finishDraft()
         // On the structured page a go always belongs to a climb, so one is chosen (or
         // made) before the camera opens rather than the row landing loose at the end.
         if tab.usesBlocks, pendingClimbBlock == nil, pendingNewClimbName == nil {

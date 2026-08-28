@@ -658,6 +658,14 @@ struct EditingToolbar: View {
     var onAddSection: () -> Void
     var onStartAttempt: () -> Void
     var onAddFocus: () -> Void = {}
+    /// Which of the four have been handed over yet — see `TutorialGate`. A reference,
+    /// not a copy of its answers, because this bar is hosted once and kept: rebuilding
+    /// it would tear the accessory out from under a live keyboard, so the only way its
+    /// buttons can light mid-session is by watching an object that changes underneath
+    /// it. Nil is every bar built before there was a reveal to run — all four live.
+    var gate: TutorialGate?
+
+    private func isLit(_ tool: TutorialGate.Tool) -> Bool { gate?.isLit(tool) ?? true }
 
     var body: some View {
         GlassEffectContainer(spacing: 12) {
@@ -672,16 +680,19 @@ struct EditingToolbar: View {
                             .frame(width: barSlotWidth("folder.fill"), height: 48)
                             .contentShape(.rect)
                     }
+                    .tutorialLock(isLit(.folder))
                     Button(action: onAddClimb) {
                         barGlyph("circle.fill")
                             .frame(width: barSlotWidth("circle.fill"), height: 48)
                             .contentShape(.rect)
                     }
+                    .tutorialLock(isLit(.climb))
                     Button(action: onStartAttempt) {
                         barGlyph("video.fill")
                             .frame(width: barSlotWidth("video.fill"), height: 48)
                             .contentShape(.rect)
                     }
+                    .tutorialLock(isLit(.attempt))
                     // Last, past the camera — the same order the system bar puts them
                     // in. The two bars swap places over a keyboard, so an item missing
                     // from one or sitting in a different slot is a button that moves
@@ -691,6 +702,7 @@ struct EditingToolbar: View {
                             .frame(width: barSlotWidth("target"), height: 48)
                             .contentShape(.rect)
                     }
+                    .tutorialLock(isLit(.focus))
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .capsule)

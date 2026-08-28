@@ -281,12 +281,12 @@ struct SessionListView: View {
             // scrolls away with the list the way a row would.
             if !isSearching, let cadence {
                 Section {
-                    EmptyView()
-                } header: {
                     CadenceGrid(cadence: cadence)
-                        // Flush with the card edge, so the first week starts level
-                        // with the week headers and the navigation title.
-                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        // Level with the card edge, so the first week starts in line
+                        // with the week headings and the navigation title.
+                        .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
             }
             // The week you are in, then everything else. A card with nothing in it is
@@ -299,33 +299,73 @@ struct SessionListView: View {
                 card("History", sessions: history)
             }
         }
-        .listStyle(.insetGrouped)
+        // Plain rather than `.insetGrouped`: the card is drawn per row now (see
+        // `cardFill`), and a grouped list would only put its own back underneath.
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Color.black)
     }
 
     /// One titled card of session rows.
     private func card(_ title: String, sessions rows: [ClimbSession]) -> some View {
         Section {
-            ForEach(rows) { session in
+            weekHeading(title)
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, session in
                 NavigationLink {
                     SessionDetailView(session: session)
                 } label: {
                     row(for: session)
                 }
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 0, leading: 40, bottom: 0, trailing: 40))
+                .listRowBackground(cardFill(at: index, of: rows.count))
             }
             .onDelete { delete($0, from: rows) }
-            .listRowSeparator(.hidden)
-        } header: {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .textCase(nil)
-                // Insets are relative to the card, so zero leading lines the header up
-                // with the card's edge and the navigation title.
-                .listRowInsets(EdgeInsets(top: 16, leading: 0, bottom: 8, trailing: 0))
         }
     }
 
-    /// Title and date on one line, the note's first line under it.
+    /// The week's name. A row rather than a section header, because a plain list pins
+    /// its headers to the top as you scroll — and these are labels on a run of
+    /// sessions, not signposts worth holding on screen.
+    private func weekHeading(_ title: String) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.primary)
+            .listRowInsets(EdgeInsets(top: 16, leading: 20, bottom: 8, trailing: 20))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+
+    /// The card, drawn by the page rather than by the list.
+    ///
+    /// `.insetGrouped` builds a section's card out of more than one rectangle, and two
+    /// of them do not always meet: a one-pixel crack opens between a pair of rows and
+    /// the black page shows through it as a hairline across the middle of the list.
+    /// Nothing a row can be told closes it — `listRowSeparator`, `listSectionSeparator`,
+    /// a row background of its own, even one padded out past its own bounds, and none of
+    /// it works because the gap falls *between* two rows and a row's background is
+    /// clipped to the row. Snapping the grid above to whole pixels and pinning the rows
+    /// to a whole-point height did not close it either; only taking the card off the
+    /// list did.
+    ///
+    /// So the card is ours now: one rectangle per row, the ends of the run rounded, each
+    /// drawn edge to edge in its own row. The fill, the radius and the inset are the ones
+    /// `.insetGrouped` was already using, so the page looks exactly as it did.
+    private func cardFill(at index: Int, of count: Int) -> some View {
+        UnevenRoundedRectangle(
+            topLeadingRadius: index == 0 ? Self.cardRadius : 0,
+            bottomLeadingRadius: index == count - 1 ? Self.cardRadius : 0,
+            bottomTrailingRadius: index == count - 1 ? Self.cardRadius : 0,
+            topTrailingRadius: index == 0 ? Self.cardRadius : 0,
+            style: .continuous
+        )
+        .fill(Color(uiColor: .secondarySystemGroupedBackground))
+        .padding(.horizontal, 20)
+    }
+
+    private static let cardRadius: CGFloat = 16
+
+    /// Title and date on one line, what the session came to under it.
     private func row(for session: ClimbSession) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -336,12 +376,70 @@ struct SessionListView: View {
                     .font(.subheadline)
                     .foregroundStyle(.quaternary)
             }
-            Text(session.previewText)
+            summary(of: session)
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// What happened, rather than what was typed.
+    ///
+    /// The line under a title used to be the note's own first line, which is how a row
+    /// ended up saying "Blue", or "No additional text" — the app admitting it had
+    /// nothing while holding a clock, fourteen goes and an effort on every one of
+    /// them. A session that ran answers in figures instead: the two numbers you would
+    /// give if somebody asked how it went.
+    ///
+    /// Every attempt, filmed or not. `video.fill` is the mark an attempt already wears
+    /// everywhere else — the record button in the session's toolbar, and the card an
+    /// attempt turns into when you pick it up — so the row borrows it rather than
+    /// inventing a second glyph for the same thing.
+    ///
+    /// Readiness leads, as a bolt — charge, which is the whole of what the check-in
+    /// measures. It is the only figure here that is not a record of the session, and
+    /// that is exactly why it goes first: it is what you turned up with, and the clock
+    /// and the goes are what you did with it. The row reads in the order the day
+    /// happened. It is also the one that survives a rest day, where there is no clock
+    /// and no go but there was still a morning you took stock of — so leading with it
+    /// keeps those rows from starting with a gap.
+    ///
+    /// Grey, like the two figures beside it. It was tried in the band's own colour and
+    /// the list came out wrong: a page of rows each carrying a hue is a page with no
+    /// hierarchy in it, and the colour a readiness score deserves it already gets on
+    /// the check-in card, where it is a thing you are about to act on rather than a
+    /// number in a record.
+    ///
+    /// A note with no figures at all falls back to its own first line — and to nothing
+    /// if it has not got one. An empty row is quieter than a row saying it is empty.
+    @ViewBuilder
+    private func summary(of session: ClimbSession) -> some View {
+        let goes = session.liveAttempts.count
+        let readiness = session.readiness
+        if session.didTrain || readiness != nil {
+            HStack(spacing: 12) {
+                if let readiness { stat("bolt.fill", "\(readiness)") }
+                if session.didTrain {
+                    stat("clock", session.duration().spanString)
+                    if goes > 0 { stat("video.fill", "\(goes)") }
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+        } else if let text = session.bodyPreview {
+            Text(text)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .padding(.vertical, 4)
+    }
+
+    /// One figure with its mark in front of it. The glyph carries the noun, so the
+    /// number is left to be a number.
+    private func stat(_ symbol: String, _ value: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+                .imageScale(.small)
+            Text(value)
+        }
     }
 
     /// The year read off the sessions. Recomputed with the query rather than cached —
