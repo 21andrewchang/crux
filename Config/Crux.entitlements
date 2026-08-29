@@ -14,9 +14,17 @@
 		<string>CloudKit</string>
 	</array>
 	<!-- Sync is push-driven: CloudKit wakes the app with a silent notification when
-	     another device writes. `development` matches the debug builds reinstall.sh
-	     makes; a release build needs `production`. -->
+	     another device writes. The two APNs environments are separate services, and
+	     the value here has to match the provisioning profile the build is signed with
+	     or the archive fails validation: `development` for the debug builds
+	     reinstall.sh makes, `production` for anything distributed.
+
+	     Xcode expands build settings in this file, so the value comes from
+	     APS_ENVIRONMENT, set per configuration in the target's build settings. One
+	     entitlements file rather than two — a second copy would be the CloudKit
+	     container list duplicated as well, and that is the pair that must never
+	     drift. -->
 	<key>aps-environment</key>
-	<string>development</string>
+	<string>$(APS_ENVIRONMENT)</string>
 </dict>
 </plist>

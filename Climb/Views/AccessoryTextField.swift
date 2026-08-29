@@ -189,7 +189,22 @@ struct AccessoryTextField: UIViewRepresentable {
             // that reveals the row finally puts it somewhere it can be answered.
             if field.window != nil { field.becomeFirstResponder() }
         } else if !isFocused, field.isFirstResponder {
-            field.resignFirstResponder()
+            // Next turn, never this one. Resigning here fires `textFieldDidEndEditing`
+            // from inside a SwiftUI update, and the commit hangs off that: the block is
+            // written — a store write does not care whose turn it is — while the view
+            // state the same commit sets is written into a tree that is already being
+            // rebuilt, and is quietly dropped. `draftKind = nil` is the one that goes,
+            // so the draft row stays on the page beside the card it has just written.
+            // That is the second focus: not a second block, a row that should have gone.
+            //
+            // The keyboard comes down either way. UIKit only puts it away when a run
+            // loop turn ends with nobody holding the caret, so a turn later is the same
+            // turn as far as the keyboard is concerned — and if the caret has come back
+            // in the meantime, `wantsCaret` says so and this does nothing.
+            DispatchQueue.main.async { [weak field] in
+                guard let field, !field.wantsCaret, field.isFirstResponder else { return }
+                field.resignFirstResponder()
+            }
         }
     }
 

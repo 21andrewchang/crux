@@ -67,7 +67,7 @@ struct CadenceGrid: View {
                                   width: cell, height: cell)
 
                 context.fill(Path(roundedRect: rect, cornerRadius: radius),
-                             with: .color(fill(for: state)))
+                             with: .color(Self.fill(for: state)))
 
                 // Today gets a ring rather than a fill, so it reads as where you are
                 // standing in the block without claiming to be a day that was climbed.
@@ -77,7 +77,7 @@ struct CadenceGrid: View {
                 let ring = rect.insetBy(dx: -cell * Self.gap * 0.42,
                                         dy: -cell * Self.gap * 0.42)
                 context.stroke(Path(roundedRect: ring, cornerRadius: radius * 1.4),
-                               with: .color(ringInk),
+                               with: .color(Self.ringInk(cadence)),
                                lineWidth: max(1, cell * 0.11))
             }
         }
@@ -101,29 +101,57 @@ struct CadenceGrid: View {
     /// value, whatever happened afterwards. Every day you did not is the ground. Half a
     /// year of that is a legible run of how you have been, which no other screen in the
     /// app can show — and it is more than enough for one strip of squares to carry.
-    private func fill(for state: Cadence.Day) -> Color {
-        state.band.map(colour) ?? Self.ground
+    static func fill(for state: Cadence.Day) -> Color {
+        state.band.map(colour) ?? ground
     }
 
-    /// Four colours, flat. No pairs, no steps: each is itself at full value wherever it
-    /// lands.
+    /// One colour at five strengths — see the ramp below.
+    /// The readiness ramp: one green at four strengths, worst to best.
     ///
-    /// Grey below white is the step that does the work — it puts the merely-tired day
-    /// under the ordinary one in brightness without spending a hue on it, which leaves
-    /// red and green as the only two colours on the block and therefore the only two
-    /// things that catch the eye.
-    private static let ordinary = Color.paper
-    private static let tired = Color(white: 0.45)
+    /// Four hues was the old scheme — white for an ordinary day, grey for a tired one,
+    /// green at the top and red at the bottom — and four unrelated colours cannot be put
+    /// in an order. You had to be told grey was worse than white and then remember it.
+    /// One hue at four values needs telling nothing: darker is worse, and the eye reads
+    /// that off the block without a legend, the same way it reads the contribution graph
+    /// this is shaped like.
+    ///
+    /// Dark mode is what fixes the direction. On black, more colour is more light, so
+    /// the good day is the bright one and the bad day sinks toward the page — which is
+    /// also the honest picture: a week you were wrecked should look like a week with
+    /// less in it.
+    ///
+    /// Four steps rather than five, so `good` and `easy` share one. They are the two
+    /// ordinary days, the difference between them is what to do at the wall rather than
+    /// how the day looked, and `CheckIn.Band.tint` already folds them together for the
+    /// same reason. Five levels is also more than anyone reads off a square this size —
+    /// four is what the graph this borrows from settled on.
+    private static let send = Color(red: 0.341, green: 0.831, blue: 0.392)   // #57D464
+    private static let ordinary = Color(red: 0.176, green: 0.627, blue: 0.267) // #2DA044
+    private static let light = Color(red: 0.094, green: 0.427, blue: 0.180)  // #186D2E
+    private static let rest = Color(red: 0.008, green: 0.227, blue: 0.086)   // #023A16
     /// A day you did not check in on, which is most of the block. The paper the squares
     /// are printed on rather than a mark made on it.
-    static let ground = Color.paper.opacity(0.10)
+    ///
+    /// Brought up from a tenth: at that strength the empty days barely separated from
+    /// pure black, and a calendar whose shape you cannot see is not a calendar — the
+    /// ragged start of a month only says anything if the squares that are there read as
+    /// squares.
+    ///
+    /// Then brought back down, because the ramp's floor moved. The rule is that ground
+    /// stays clearly under `rest`, the darkest a day with a check-in on it can be, or a
+    /// day you skipped reads as a day you logged badly — the one confusion this chart
+    /// cannot afford. At a fifth it broke that: #023A16 and an 18% paper grey come out
+    /// at the same brightness and separate on hue alone, which is not enough on a square
+    /// this size. Thirteen percent sits under the floor with room to spare and is still
+    /// half again what it was.
+    static let ground = Color.paper.opacity(0.13)
 
-    private func colour(_ band: CheckIn.Band) -> Color {
+    static func colour(_ band: CheckIn.Band) -> Color {
         switch band {
-        case .send: Readiness.high
-        case .rest: Readiness.low
-        case .light: Self.tired
-        case .good, .easy: Self.ordinary
+        case .send: send
+        case .good, .easy: ordinary
+        case .light: light
+        case .rest: rest
         }
     }
 
@@ -152,7 +180,149 @@ struct CadenceGrid: View {
 
     /// Colour only when there is something to do about it. On a rest day the ring is
     /// the same grey as everything else — the page is not asking for anything.
-    private var ringInk: Color {
+    static func ringInk(_ cadence: Cadence) -> Color {
         cadence.isDue ? .focusYellow : Color.paper.opacity(0.45)
+    }
+}
+
+
+/// The block as months rather than as one unbroken run.
+///
+/// Same window and very nearly the same square, arranged the way a year is actually
+/// read. A contribution graph is a run of weeks with nothing in it to say where you are
+/// — you count columns back from the right to work out when March was. A month has a
+/// name and a shape, and the shape is the point: August starts on a Saturday this year
+/// and September on a Tuesday, so the two blocks are ragged in different places and the
+/// eye lands on the right one without counting anything.
+///
+/// Three months across rather than one. One month spread over the width of the page puts
+/// a day at forty points, which is a button rather than a square, and the block stops
+/// reading as a record and starts reading as something to press. Three keeps a day near
+/// the size it was in the run — small enough that the shape of the month is the thing you
+/// see first.
+///
+/// Sunday first, because that is how a wall calendar is read and this is a calendar. The
+/// list underneath still groups its weeks Monday to Sunday, which is the training week
+/// and a different thing.
+struct CadenceCalendar: View {
+    let cadence: Cadence
+
+    /// How many months are on screen, most recent last.
+    private static let months = 3
+    /// Space between squares as a fraction of one, matching the run's.
+    private static let gap: CGFloat = 0.30
+    /// Every month is drawn six rows deep whatever it needs, so three blocks side by
+    /// side sit on one baseline instead of stepping up and down with the calendar.
+    private static let rows = 6
+    private static let across = 7 + 6 * gap
+    private static let down = CGFloat(rows) + CGFloat(rows - 1) * gap
+
+    /// Sunday first. Fixed rather than taken from the locale: the columns are the shape
+    /// of the thing, and a block that started on Monday for some readers would not be
+    /// the same picture.
+    private var calendar: Calendar {
+        var calendar = Calendar.current
+        calendar.firstWeekday = 1
+        return calendar
+    }
+
+    /// Every page, oldest first, each one three months wide and the last ending on the
+    /// month you are in.
+    ///
+    /// Counted back from this month rather than snapped to calendar quarters. A quarter
+    /// would put you on Jul–Sep in August, which is two thirds of a page spent on days
+    /// that have not happened; counting back keeps today at the right-hand edge, next to
+    /// the list of what you did.
+    ///
+    /// It runs back to the month of the first session and no further — the chart has
+    /// never drawn a year you were not climbing in, and paging into one would be the
+    /// same lie with a gesture attached.
+    private var pages: [[Date]] {
+        let calendar = calendar
+        guard let thisMonth = calendar.dateInterval(of: .month, for: Date())?.start,
+              let firstMonth = calendar.dateInterval(of: .month, for: cadence.start)?.start,
+              let span = calendar.dateComponents([.month], from: firstMonth, to: thisMonth).month
+        else { return [] }
+
+        let count = max(1, Int(ceil(Double(span + 1) / Double(Self.months))))
+        return (0..<count).reversed().map { page in
+            (0..<Self.months).reversed().compactMap {
+                calendar.date(byAdding: .month, value: -($0 + page * Self.months), to: thisMonth)
+            }
+        }
+    }
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 0) {
+                ForEach(pages.indices, id: \.self) { index in
+                    quarter(pages[index])
+                        .containerRelativeFrame(.horizontal)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        // Paged rather than free: three months is the unit the thing is drawn in, and a
+        // chart left halfway between two of them is a chart with a month cut down the
+        // middle of it.
+        .scrollTargetBehavior(.paging)
+        // Opens on the most recent page, which is the one the list underneath is about.
+        .defaultScrollAnchor(.trailing)
+        .scrollIndicators(.hidden)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Training months")
+        .accessibilityValue(cadence.summary)
+    }
+
+    /// One page: three months side by side.
+    private func quarter(_ months: [Date]) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            ForEach(months, id: \.self) { month in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(month.formatted(.dateTime.month(.abbreviated)))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.dim)
+                    grid(of: month)
+                }
+            }
+        }
+    }
+
+    /// One month: seven columns of weekday, as many rows as the month runs to, with the
+    /// first landing under the weekday it actually falls on.
+    private func grid(of month: Date) -> some View {
+        let calendar = calendar
+        let leading = calendar.component(.weekday, from: month) - calendar.firstWeekday
+        let offset = (leading + 7) % 7
+        let count = calendar.range(of: .day, in: .month, for: month)?.count ?? 30
+        let today = calendar.startOfDay(for: Date())
+
+        return Canvas { context, size in
+            let cell = size.width / Self.across
+            let step = cell * (1 + Self.gap)
+            let radius = cell * 0.28
+
+            for index in 0..<count {
+                guard let date = calendar.date(byAdding: .day, value: index, to: month) else { continue }
+                let slot = offset + index
+                let rect = CGRect(x: CGFloat(slot % 7) * step,
+                                  y: CGFloat(slot / 7) * step,
+                                  width: cell, height: cell)
+
+                // A day outside the window the cadence covers is drawn as ground rather
+                // than left out: the month is a month, and a hole in it would read as a
+                // day that went wrong instead of one there is no reading for.
+                let state = cadence.day(on: date, calendar: calendar)
+                context.fill(Path(roundedRect: rect, cornerRadius: radius),
+                             with: .color(state.map(CadenceGrid.fill(for:)) ?? CadenceGrid.ground))
+
+                guard date == today else { continue }
+                let ring = rect.insetBy(dx: -cell * Self.gap * 0.42, dy: -cell * Self.gap * 0.42)
+                context.stroke(Path(roundedRect: ring, cornerRadius: radius * 1.4),
+                               with: .color(CadenceGrid.ringInk(cadence)),
+                               lineWidth: max(1, cell * 0.11))
+            }
+        }
+        .aspectRatio(Self.across / Self.down, contentMode: .fit)
     }
 }

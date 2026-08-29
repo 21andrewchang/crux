@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crux — Support</title>
+<style>
+  :root {
+    --ink: #000;
+    --paper: #ebebeb;
+    --dim: #8c8b84;
+    --rule: #1f1f1f;
+    --raise: #0f0f0f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--ink);
+    color: var(--paper);
+    font: 17px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 40rem; margin: 0 auto; padding: 4rem 1.5rem 6rem; }
+  h1 { font-size: 2rem; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 .4rem; }
+  h2 {
+    font-size: 1.05rem; font-weight: 600; letter-spacing: -0.01em;
+    margin: 2.75rem 0 .75rem; padding-top: 1.5rem; border-top: 1px solid var(--rule);
+  }
+  .updated { color: var(--dim); font-size: .9rem; margin: 0 0 2rem; }
+  p { margin: 0 0 1rem; }
+  ul { margin: 0 0 1rem; padding-left: 1.15rem; }
+  li { margin-bottom: .45rem; }
+  li::marker { color: var(--dim); }
+  strong { font-weight: 600; }
+  a { color: var(--paper); text-decoration: underline; text-underline-offset: 3px; }
+  a:focus-visible { outline: 2px solid #ffdf2b; outline-offset: 3px; }
+  .note {
+    background: var(--raise); border-radius: 10px;
+    padding: 1rem 1.15rem; margin: 0 0 1rem; color: var(--paper);
+  }
+  .note p:last-child { margin-bottom: 0; }
+  footer { margin-top: 3.5rem; padding-top: 1.5rem; border-top: 1px solid var(--rule); color: var(--dim); font-size: .9rem; }
+  @media (prefers-color-scheme: light) {
+    :root { --ink: #fff; --paper: #16160f; --dim: #6c6b5e; --rule: #e3e1d9; --raise: #f4f2ec; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+  <h1>Crux — Support</h1>
+  <p class="updated">Last updated 28 August 2026</p>
+
+  <p>Crux is a climbing training journal for iPhone. If something is broken, confusing, or
+  missing, write to me directly — it is one person reading, and replies usually come the
+  same day.</p>
+
+  <div class="note">
+    <p><strong>Email:</strong>
+    <a href="mailto:andrewchang21@icloud.com">andrewchang21@icloud.com</a></p>
+  </div>
+
+  <h2>Reporting a problem</h2>
+  <p>The three things that make a bug fixable in one reply rather than five:</p>
+  <ul>
+    <li>What you tapped, and what happened instead of what you expected.</li>
+    <li>Your iPhone model and iOS version — Settings › General › About.</li>
+    <li>The Crux version, at the foot of the profile screen.</li>
+  </ul>
+
+  <h2>Your training data</h2>
+  <p>Sessions, attempts, climbs and notes sync through your own private iCloud database.
+  Deleting the app removes the copy on the device; the iCloud copy comes back when you
+  reinstall and sign in with the same Apple Account. Attempt video is stored on the device
+  and is not synced, so it does not survive a delete.</p>
+  <p>What is collected and what never leaves the phone is set out in the
+  <a href="../privacy/">privacy policy</a>.</p>
+
+  <h2>Subscriptions</h2>
+  <p>Crux subscriptions are billed by Apple, not by us. Manage or cancel one in Settings ›
+  your name › Subscriptions, or through
+  <a href="https://support.apple.com/billing" rel="noopener">Apple's billing support</a>,
+  which also handles refunds.</p>
+
+  <h2>Feature requests</h2>
+  <p>Send them to the same address. Crux is built around how climbers actually train, so
+  the useful ones tend to start with what went wrong at the gym rather than with a feature
+  name.</p>
+
+  <footer>
+    <p>Crux · <a href="../privacy/">Privacy policy</a></p>
+  </footer>
+
+</main>
+</body>
+</html>

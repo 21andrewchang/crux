@@ -57,12 +57,38 @@ struct AccessoryTextView: UIViewRepresentable {
         view.font = font
         view.textColor = ink
         // Driven from SwiftUI, so the field follows rather than announces — and only
-        // when it actually disagrees, or every keystroke would re-assert first responder
-        // and the keyboard would flicker.
-        if isFocused, !view.isFirstResponder {
-            view.becomeFirstResponder()
-        } else if !isFocused, view.isFirstResponder {
-            view.resignFirstResponder()
+        // when the flag *changes*, never merely because it disagrees with UIKit.
+        //
+        // Disagreement is not an instruction. The name is the field the keyboard comes
+        // up on first, and the bar over that keyboard opens rows on the page below it —
+        // so the ordinary thing that happens here is the title losing first responder
+        // to a draft row while its own flag has not caught up yet. Read as a
+        // disagreement, that is "the title should be first responder and isn't", and
+        // the very next pass through the note's body took the keyboard back off the row
+        // being typed into. The row's field, ended from inside a SwiftUI update, wrote
+        // its block and lost the view state the same commit sets — see
+        // `SessionDetailView.askForDraft`, which is the other half of this.
+        //
+        // A transition is an instruction: somebody asked for the name, or asked it to
+        // let go. Anything else is left alone.
+        let coordinator = context.coordinator
+        if isFocused != coordinator.actedOnFocus {
+            coordinator.actedOnFocus = isFocused
+            if isFocused {
+                if !view.isFirstResponder { view.becomeFirstResponder() }
+            } else if view.isFirstResponder {
+                // Next turn, never this one — the same rule `AccessoryTextField` keeps,
+                // and for the same reason: resigning here fires `textViewDidEndEditing`
+                // from inside a SwiftUI update, and anything that hangs off a commit
+                // writes into a tree that is already being rebuilt. The keyboard does
+                // not notice the delay: UIKit only puts it away when a run loop turn
+                // ends with nobody holding the caret.
+                DispatchQueue.main.async { [weak view] in
+                    guard let view, !coordinator.actedOnFocus, view.isFirstResponder
+                    else { return }
+                    view.resignFirstResponder()
+                }
+            }
         }
         // Rebuilt only when it is missing. Handing a live keyboard a new accessory tears
         // the bar out from under it mid-edit.
@@ -90,6 +116,16 @@ struct AccessoryTextView: UIViewRepresentable {
         var parent: AccessoryTextView
         private var host: UIHostingController<EditingToolbar>?
 
+        /// The last value of `isFocused` this field actually did something about.
+        ///
+        /// Kept so the field can tell an ask apart from a flag that has simply not
+        /// caught up. It is deliberately *not* cleared when the edit ends: a field the
+        /// keyboard was taken from says so through the binding, and if that write is
+        /// dropped — it is made from inside whatever update stole the responder — the
+        /// flag stays true, and a field that had reset this would read that stale true
+        /// as a fresh ask and grab the keyboard back.
+        var actedOnFocus = false
+
         init(parent: AccessoryTextView) { self.parent = parent }
 
         /// The bar over the keyboard — see `makeNoteAccessory`. The host is held so it
@@ -102,7 +138,10 @@ struct AccessoryTextView: UIViewRepresentable {
 
         func textViewDidBeginEditing(_ view: UITextView) {
             // UIKit makes the view first responder before SwiftUI hears about the tap,
-            // so the flag is caught up here rather than waiting to be told.
+            // so the flag is caught up here rather than waiting to be told — and the
+            // ask is marked as answered, since the field is already where the flag is
+            // about to say it should be.
+            actedOnFocus = true
             if !parent.isFocused { parent.isFocused = true }
         }
 

@@ -1077,6 +1077,24 @@ struct SessionDetailView: View {
     /// change of mind those two buttons already handle between themselves. Nothing is
     /// lost by it — a draft has nothing written behind it.
     private func askForDraft(_ kind: NoteBlock.Kind) {
+        // The name at the top gives the keyboard up here, and nowhere else does it.
+        //
+        // The bar belongs to whichever field is being typed into, and the first field
+        // in any note is the session's name — so New Climb is very often pressed from
+        // the header. The draft row that opens takes first responder for itself a
+        // moment later, which UIKit answers by ending the title's edit; but the flag
+        // SwiftUI drives that field from was never told, so it still said "the title
+        // holds the keyboard". The next pass through `body` — the first letter typed
+        // into the draft is one, since the reveal lights the Focus button on it — read
+        // that flag, found the title not first responder, and dutifully took the
+        // keyboard *back* from the row being typed into. The draft's field, ended from
+        // inside a SwiftUI update, wrote its climb to the store and lost every piece of
+        // view state the same commit sets: a climb named for the one letter you had
+        // typed, and the draft row still sitting there holding that letter.
+        //
+        // So the title lets go at the moment it hands over, which is now, rather than
+        // finding out afterwards from the field it no longer owns.
+        isTitleFocused = false
         // Focus is the one button that is not a change of mind about the row being
         // typed into. New Climb and New Folder swap what the row is going to be and
         // keep the name — you are still deciding what you are writing. Focus is the

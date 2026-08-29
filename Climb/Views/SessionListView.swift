@@ -281,7 +281,7 @@ struct SessionListView: View {
             // scrolls away with the list the way a row would.
             if !isSearching, let cadence {
                 Section {
-                    CadenceGrid(cadence: cadence)
+                    CadenceCalendar(cadence: cadence)
                         // Level with the card edge, so the first week starts in line
                         // with the week headings and the navigation title.
                         .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
@@ -317,7 +317,20 @@ struct SessionListView: View {
                     row(for: session)
                 }
                 .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 0, leading: 40, bottom: 0, trailing: 40))
+                // The block's own air, top and bottom, rather than each row's.
+                //
+                // A row carries 4 points of its own either side, which put the first
+                // title 4 points under the card's top edge while every line of text sat
+                // 20 points in from its sides. The card read as clipped — the padding
+                // was there horizontally and missing vertically. Twelve more on the ends
+                // of the run takes both ends to 16, a little short of the sides on
+                // purpose: matched exactly, the card looked padded rather than closed.
+                // Nothing lands between two rows, so the rhythm down the middle of the
+                // card is untouched.
+                .listRowInsets(EdgeInsets(top: index == 0 ? 12 : 0,
+                                          leading: 40,
+                                          bottom: index == rows.count - 1 ? 12 : 0,
+                                          trailing: 40))
                 .listRowBackground(cardFill(at: index, of: rows.count))
             }
             .onDelete { delete($0, from: rows) }

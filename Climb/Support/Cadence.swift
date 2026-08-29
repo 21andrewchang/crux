@@ -73,6 +73,9 @@ struct Cadence {
 
     /// Every square of the year, week-major: `column * 7 + weekday`, Monday at the top.
     let states: [Day]
+    /// The first day `states` covers — the Monday of the week the first session fell in.
+    /// A caller that wants to read a *date* rather than an index needs this to find one.
+    let start: Date
     /// Where today sits in `states`, or nil once the year has run past its end.
     let todayIndex: Int?
     /// Days between sessions as they have actually fallen. Two, for every other day.
@@ -165,10 +168,24 @@ struct Cadence {
 
         let weekStart = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? today
         return Cadence(states: states,
+                       start: start,
                        todayIndex: todayIndex,
                        gap: gap,
                        thisWeek: climbed.filter { $0 >= weekStart }.count,
                        today: state(on: today))
+    }
+
+    /// What one day came to, looked up by its date rather than by its place in the run.
+    ///
+    /// The block is read as a run of squares and a calendar is read as a set of dates,
+    /// so one of the two has to convert — and it is cheaper here, where the offset from
+    /// `start` is a subtraction, than it would be to store the days twice.
+    func day(on date: Date, calendar: Calendar) -> Day? {
+        let day = calendar.startOfDay(for: date)
+        guard let offset = calendar.dateComponents([.day], from: start, to: day).day,
+              states.indices.contains(offset)
+        else { return nil }
+        return states[offset]
     }
 
     /// What today is, in the words you'd use about it. Rest is said as plainly as
