@@ -34,14 +34,22 @@ final class ClimbSession {
 
     var checkInText: String = ""
     var checkInIDs: [UUID] = []
+
+    /// The retired warm-up page. Nothing writes here any more — the warm-up is a folder
+    /// on the session page now — but the column stays, because a note written before the
+    /// merge still has its prose in it until `mergeWarmUpIfNeeded` moves it. Dropping a
+    /// property is also the one migration SwiftData does not do quietly.
     var warmUpText: String = ""
     var warmUpIDs: [UUID] = []
+
+    /// The journal page. Named for the review, which is what this page was before the
+    /// counting moved to its own tab and the writing stayed here.
     var reviewText: String = ""
     var reviewIDs: [UUID] = []
 
     /// The note as structure rather than as prose — see `NoteBlock`.
     ///
-    /// This is the source of truth for the warm-up and the main page now: the block
+    /// This is the source of truth for the session page now: the block
     /// editor writes here and no longer writes the text above, which stays for the two
     /// pages that are still prose and for every note written before the tree existed.
     /// `documentLines(for:)` is what hands a page to a reader without it having to know
@@ -302,9 +310,10 @@ final class ClimbSession {
     func text(for tab: NoteTab) -> String {
         switch tab {
         case .checkIn: checkInText
-        case .warmUp: warmUpText
-        case .main: bodyText
-        case .review: reviewText
+        case .session: bodyText
+        // Counted off the other three rather than written — see `SessionReviewView`.
+        case .summary: ""
+        case .journal: reviewText
         }
     }
 
@@ -316,9 +325,9 @@ final class ClimbSession {
         }
         return switch tab {
         case .checkIn: checkInIDs
-        case .warmUp: warmUpIDs
-        case .main: attachmentIDs
-        case .review: reviewIDs
+        case .session: attachmentIDs
+        case .summary: []
+        case .journal: reviewIDs
         }
     }
 
@@ -326,7 +335,7 @@ final class ClimbSession {
 
     /// One page as lines, whichever way it is stored.
     ///
-    /// The warm-up and the main page are a tree of `NoteBlock`s now; the other two are
+    /// The session page is a tree of `NoteBlock`s now; the journal is
     /// still prose, and so is every page of every note written before the tree existed.
     /// Everything that *reads* a note — the climb names, the search index, the line
     /// under the row in the list — was written against the prose and has no interest in
@@ -386,10 +395,56 @@ final class ClimbSession {
     func setDocument(text: String, ids: [UUID], for tab: NoteTab) {
         switch tab {
         case .checkIn: checkInText = text; checkInIDs = ids
-        case .warmUp: warmUpText = text; warmUpIDs = ids
-        case .main: bodyText = text; attachmentIDs = ids
-        case .review: reviewText = text; reviewIDs = ids
+        case .session: bodyText = text; attachmentIDs = ids
+        // Nothing to write: the summary is read, not typed into.
+        case .summary: break
+        case .journal: reviewText = text; reviewIDs = ids
         }
+    }
+
+    // MARK: The warm-up, folded in
+
+    /// The page number the warm-up used to have. Retired, never reissued — a block
+    /// still carrying it is a block written before the merge.
+    static let legacyWarmUpTab = 1
+
+    /// Folds the warm-up page into the session page. Once per note, and safe to call
+    /// on every one of them: a note with nothing left on the warm-up does nothing here.
+    ///
+    /// Two halves, because a note is stored two ways. The blocks are re-filed — warm-up
+    /// first, then what was already on the session page, which is the order they were
+    /// climbed in — and the prose of a note old enough not to have blocks yet is
+    /// prepended to the main page's, markers and all, so text and ids stay in step.
+    ///
+    /// There is no flag: the absence of anything on the old page *is* the flag, so this
+    /// cannot half-run and cannot run twice.
+    func mergeWarmUpIfNeeded() {
+        // Before a word of the warm-up is prepended. A note old enough to still carry
+        // its name as the first line of its main page must have that line lifted off
+        // the page it was written on — otherwise the merge puts the warm-up in front of
+        // it and the note ends up named after the first thing it was warmed up on.
+        splitTitleIfNeeded()
+
+        let roots = blockList.filter { $0.parent == nil }
+        let warmUp = roots.filter { $0.tabRaw == Self.legacyWarmUpTab }
+            .sorted { $0.order < $1.order }
+        if !warmUp.isEmpty {
+            let existing = roots.filter { $0.tabRaw == NoteTab.session.rawValue }
+                .sorted { $0.order < $1.order }
+            // Renumbered across both runs rather than shifting one of them: the two
+            // pages numbered from zero independently, so appending without a renumber
+            // would interleave them.
+            for (order, block) in (warmUp + existing).enumerated() {
+                block.tabRaw = NoteTab.session.rawValue
+                block.order = order
+            }
+        }
+
+        guard !warmUpText.isEmpty else { return }
+        bodyText = bodyText.isEmpty ? warmUpText : warmUpText + "\n" + bodyText
+        attachmentIDs = warmUpIDs + attachmentIDs
+        warmUpText = ""
+        warmUpIDs = []
     }
 
     /// Every marker in the note, whichever page it is on — what decides which attempts
@@ -452,7 +507,7 @@ final class ClimbSession {
         let named = title.trimmingCharacters(in: .whitespaces)
         if !named.isEmpty { return named }
         if !didSplitTitle,
-           let first = lines(of: .main).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+           let first = lines(of: .session).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
             return String(first).trimmingCharacters(in: .whitespaces)
         }
         return "New Session"
@@ -470,7 +525,7 @@ final class ClimbSession {
                 guard !trimmed.isEmpty else { continue }
                 // An unsplit note still carries its name as the first line of its
                 // main page; the list already shows that above.
-                if skipTitle, tab == .main {
+                if skipTitle, tab == .session {
                     skipTitle = false
                     continue
                 }

@@ -123,7 +123,7 @@ extension UIColor {
 
 /// How ready you turned up, as one scale: red, through grey, to green.
 ///
-/// Loud at both ends and dead in the middle, because **both ends are instructions**.
+/// Loud at both ends and quiet in the middle, because **both ends are instructions**.
 /// Red is back off — today should be lighter than you planned. Green is the other
 /// instruction and it is just as real: you turned up well, this is the day to go at
 /// the project. Grey is a normal Tuesday, and the app has nothing to add.
@@ -135,9 +135,23 @@ extension UIColor {
 /// which were facts about the wall. And running five hues meant every day was
 /// coloured, which is the same as no day being coloured.
 ///
-/// The grey centre is a **band, not a point**. If only one step were neutral, ordinary
-/// days would flicker between faintly-red and faintly-green and the colour would stop
-/// carrying a decision. Three of the five read grey; the ends have to be earned.
+/// There is no grey rung any more, and there was one for a while. Two of the five bands
+/// drawn in the same grey meant a capped 80 and a middling 45 came out the same colour,
+/// and a scale where the good day and the mediocre day are indistinguishable is not a
+/// scale — it is a warning light with extra steps.
+///
+/// So it is five rungs of two hues, and the shape is the cadence chart's, because the
+/// two are the same reading and should not have to be learned twice. **Green steps
+/// down, red steps up, and every rung moves away from the middle as the day gets
+/// worse.** Value carries the greens — `steady` and `fading` are `high` giving up
+/// value, nothing else — and the break to red is the one place a hue changes, which is
+/// what makes it the thing you see first.
+///
+/// What keeps that from being the five-hue confetti this replaced is exactly that:
+/// two hues, not five, and the wall's tape never gets to mean a fact about your body.
+/// `high` and `fading` are the cadence chart's own send and ordinary greens, the same
+/// values and not merely the same family — a good day is the same green whether you
+/// are reading today's number or last March's square.
 enum Readiness {
     /// Back off. The one red in the app, and a pure one: this is the traffic light,
     /// not a shade of it. Tape's red is a coral several steps off it.
@@ -149,15 +163,23 @@ enum Readiness {
     /// warning. A red made quiet by desaturation stops being red; the honest way down
     /// is to keep the hue and give up value.
     static let dipping = Color(red: 0.769, green: 0.239, blue: 0.204)
-    /// A normal day. Most days.
-    static let normal = Color(white: 0.36)
-    /// Project day. The one green in the app, and the pure signal green — tape's is a
-    /// mint, cooler and well clear of this.
-    static let high = Color(red: 0.196, green: 0.843, blue: 0.294)
+    /// The last green day. `CadenceGrid`'s ordinary-day green, shared outright.
+    ///
+    /// It is the dimmest thing on this scale, dimmer than either red, and that is the
+    /// scale working rather than a mistake in it: this is the rung where the app has
+    /// least to say, and the two rungs below it are instructions.
+    static let fading = Color(red: 0.070, green: 0.520, blue: 0.174)
+    /// A good day. The step between `high` and `fading`, and the only rung here that
+    /// belongs to no other screen.
+    static let steady = Color(red: 0.131, green: 0.679, blue: 0.223)
+    /// Project day. The one green in the app, and `CadenceGrid`'s send green, shared
+    /// outright — tape's green is a mint, cooler and well clear of this.
+    static let high = Color(red: 0.341, green: 0.831, blue: 0.392)
 
     static let uiLow = UIColor(low)
     static let uiDipping = UIColor(dipping)
-    static let uiNormal = UIColor(normal)
+    static let uiFading = UIColor(fading)
+    static let uiSteady = UIColor(steady)
     static let uiHigh = UIColor(high)
 }
 
@@ -403,14 +425,30 @@ extension View {
 ///
 /// One hue at four strengths rather than four hues, because effort is one axis. The
 /// white/pink/red/purple it replaces was four unrelated colours standing in for a
-/// scale, and nothing about pink says it is easier than purple. Easy sits at the
-/// neutral end and says nothing; Limit is the loudest row on the page, which is
-/// exactly what it should be.
+/// scale, and nothing about pink says it is easier than purple. Limit is the loudest
+/// thing on the page, which is exactly what it should be.
+///
+/// The ramp is built the way a contribution graph's is: **dark to bright at one hue,
+/// with nothing grey in it.** Easy used to be a neutral, and a neutral is not a step on
+/// a scale — it is the absence of one, so the bottom of the ramp read as "no answer"
+/// next to the unrated grey it was meant to be distinguishable from. Dark purple says
+/// the same quiet thing while staying on the axis: four values of one colour, which the
+/// eye orders without a legend.
+///
+/// The lightness steps are GitHub's own — its greens run at roughly 27, 51, 75 and 100
+/// per cent of the brightest — because that curve is tuned for small marks on a dark
+/// ground, which is what every one of these is: a 9-point bar, a 10-point dot, a
+/// 20-point disc. Evenly spaced values would put two of the four steps in the same
+/// register at that size.
 enum Exertion {
-    static let easy = Color(red: 0.431, green: 0.427, blue: 0.443)
-    static let medium = Color(red: 0.541, green: 0.420, blue: 0.694)
-    static let hard = Color(red: 0.631, green: 0.400, blue: 0.859)
-    /// The original Limit purple, unchanged. It was the one thing about the old
-    /// four-colour effort scale that was right.
-    static let limit = Color(red: 0.720, green: 0.400, blue: 1.000)
+    static let easy = Color(red: 0.192, green: 0.051, blue: 0.314)
+    static let medium = Color(red: 0.408, green: 0.110, blue: 0.643)
+    static let hard = Color(red: 0.604, green: 0.247, blue: 0.867)
+    /// The top of the ramp, and the loudest colour the app is allowed apart from the
+    /// pointer yellow. Lifted past the purple it was — blue held at full, green opened
+    /// up — because the whole ramp moved dark underneath it: with Easy down at a near-
+    /// black purple and Hard already bright, the old Limit was only a step above Hard
+    /// rather than the end of a scale. A Limit go is the best thing you did all day and
+    /// it should be the thing your eye lands on first.
+    static let limit = Color(red: 0.796, green: 0.482, blue: 1.000)
 }

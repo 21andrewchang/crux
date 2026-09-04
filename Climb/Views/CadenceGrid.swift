@@ -105,30 +105,62 @@ struct CadenceGrid: View {
         state.band.map(colour) ?? ground
     }
 
-    /// One colour at five strengths — see the ramp below.
-    /// The readiness ramp: one green at four strengths, worst to best.
+    /// The readiness ramp: three greens and a red, worst to best.
     ///
     /// Four hues was the old scheme — white for an ordinary day, grey for a tired one,
     /// green at the top and red at the bottom — and four unrelated colours cannot be put
     /// in an order. You had to be told grey was worse than white and then remember it.
-    /// One hue at four values needs telling nothing: darker is worse, and the eye reads
-    /// that off the block without a legend, the same way it reads the contribution graph
-    /// this is shaped like.
+    /// One hue at three values needs telling nothing — darker is less — and the fourth
+    /// rung changes hue rather than going darker still, so the day the app says stop is
+    /// the one square that is not a shade of the others.
     ///
-    /// Dark mode is what fixes the direction. On black, more colour is more light, so
-    /// the good day is the bright one and the bad day sinks toward the page — which is
-    /// also the honest picture: a week you were wrecked should look like a week with
-    /// less in it.
+    /// Dark mode is what fixes the direction of the greens. On black, more colour is
+    /// more light, so the good day is the bright one and the ordinary day sinks toward
+    /// the page — which is also the honest picture: a week you were wrecked should look
+    /// like a week with less in it.
     ///
-    /// Four steps rather than five, so `good` and `easy` share one. They are the two
-    /// ordinary days, the difference between them is what to do at the wall rather than
-    /// how the day looked, and `CheckIn.Band.tint` already folds them together for the
-    /// same reason. Five levels is also more than anyone reads off a square this size —
-    /// four is what the graph this borrows from settled on.
-    private static let send = Color(red: 0.341, green: 0.831, blue: 0.392)   // #57D464
-    private static let ordinary = Color(red: 0.176, green: 0.627, blue: 0.267) // #2DA044
-    private static let light = Color(red: 0.094, green: 0.427, blue: 0.180)  // #186D2E
-    private static let rest = Color(red: 0.008, green: 0.227, blue: 0.086)   // #023A16
+    /// Only the last rung is red, and that scarcity is the whole of what makes it
+    /// work. Red here means one thing — *don't load it* — and every other day on the
+    /// block is a green at some strength, which is the honest shape of a training year:
+    /// you turn up, and how much you had that day varies. A volume day is a day you
+    /// turned up, so it stays green, the dimmest one.
+    ///
+    /// It briefly ran two reds, with the volume day taking the first of them, on the
+    /// argument that easing off is the app changing your plan and that is worth a hue.
+    /// It is worth a hue on the card, where you are being told what to do in the next
+    /// hour. It is not worth one here, where a third of a normal year would come out
+    /// red and the one square that should stop you scanning stops being findable.
+    ///
+    /// The red is `Readiness.low` given up value, hue exactly kept — the app's one red,
+    /// not a new colour — and it sits at the darkest green's own brightness rather than
+    /// below it. That is the point of putting it there: the two bottom squares are the
+    /// same weight of mark and differ only in hue, so the eye reads one thing about them
+    /// and not two. A red darker than the green would say *and also less*, which is not
+    /// true — a rest day is a day you turned up and answered honestly.
+    ///
+    /// Four steps, and now genuinely four: `CheckIn.Band` used to have five and this had
+    /// to fold `good` and `easy` together to get here. The two screens draw the same
+    /// four rungs off the same enum, so a square in March and the number that produced
+    /// it can no longer disagree.
+    ///
+    /// What the fold cost while it lasted is worth recording, because it is the reason
+    /// the greens read as one colour for so long: four greens across this span sat 18
+    /// points of L* apart. Three sit 28 apart, out of exactly the same range — both ends
+    /// are where they always were, the brightest is the send green this shipped with and
+    /// the darkest is the green that used to be the rest day — and the separation came
+    /// entirely from spending the last rung on a hue instead of a shade. Widening upward toward white-green was the other fix, tried for an
+    /// afternoon: brighter is not more legible, it lifts the whole block toward the
+    /// paper and a good week starts to glare, when the thing being fixed was telling two
+    /// dark squares apart at the other end of the scale entirely.
+    ///
+    private static let send = Readiness.high                                 // #57D464  L* 76
+    private static let training = Readiness.fading                               // #12852C  L* 48
+    /// The bottom two are this chart's alone, and have to be: a square can be this dark
+    /// and still read as a mark, and a number this dark reads as nothing at all. The
+    /// card's own bottom rungs climb where these two sink, for that reason and nothing
+    /// else — same hues, same order, different floor.
+    private static let volume = Color(red: 0.008, green: 0.227, blue: 0.086)  // #023A16  L* 20
+    private static let rest = Color(red: 0.365, green: 0.099, blue: 0.083)   // #5D1915  L* 20
     /// A day you did not check in on, which is most of the block. The paper the squares
     /// are printed on rather than a mark made on it.
     ///
@@ -138,19 +170,22 @@ struct CadenceGrid: View {
     /// squares.
     ///
     /// Then brought back down, because the ramp's floor moved. The rule is that ground
-    /// stays clearly under `rest`, the darkest a day with a check-in on it can be, or a
+    /// stays clearly under the darkest square a day with a check-in on it can be, or a
     /// day you skipped reads as a day you logged badly — the one confusion this chart
-    /// cannot afford. At a fifth it broke that: #023A16 and an 18% paper grey come out
-    /// at the same brightness and separate on hue alone, which is not enough on a square
-    /// this size. Thirteen percent sits under the floor with room to spare and is still
-    /// half again what it was.
+    /// cannot afford. At a fifth it broke that against the old near-black `rest`: the
+    /// two came out at the same brightness and separated on hue alone, which is not
+    /// enough on a square this size. Thirteen percent sits under the floor with room to
+    /// spare and is still half again what it was.
+    ///
+    /// The floor is the bottom two at L* 20, which is where the darkest green always
+    /// sat, so the clearance this was measured against has not moved.
     static let ground = Color.paper.opacity(0.13)
 
     static func colour(_ band: CheckIn.Band) -> Color {
         switch band {
         case .send: send
-        case .good, .easy: ordinary
-        case .light: light
+        case .training: training
+        case .volume: volume
         case .rest: rest
         }
     }
@@ -168,8 +203,8 @@ struct CadenceGrid: View {
     /// then a day nothing happened on, so the near black is there to judge them
     /// against. Every other row is left blank, so there is nothing on screen but the
     /// thing being looked at.
-    private static let ramp: [Cadence.Day] = [.trained(.rest), .trained(.light),
-                                              .trained(.easy), .trained(.send),
+    private static let ramp: [Cadence.Day] = [.trained(.rest), .trained(.volume),
+                                              .trained(.training), .trained(.send),
                                               .missed(nil)]
 
     private static func preview(at index: Int) -> Cadence.Day? {
@@ -290,12 +325,17 @@ struct CadenceCalendar: View {
 
     /// One month: seven columns of weekday, as many rows as the month runs to, with the
     /// first landing under the weekday it actually falls on.
+    ///
+    /// No ring on today. It was drawn just outside the square, which is the only place
+    /// it fits at this size — and outside the square on the first column, the last
+    /// column or the bottom row is outside the canvas, so the marker came out clipped
+    /// on exactly the days it was most likely to fall on. Today is the right-hand end
+    /// of the last month either way, and the list underneath is today's.
     private func grid(of month: Date) -> some View {
         let calendar = calendar
         let leading = calendar.component(.weekday, from: month) - calendar.firstWeekday
         let offset = (leading + 7) % 7
         let count = calendar.range(of: .day, in: .month, for: month)?.count ?? 30
-        let today = calendar.startOfDay(for: Date())
 
         return Canvas { context, size in
             let cell = size.width / Self.across
@@ -315,12 +355,6 @@ struct CadenceCalendar: View {
                 let state = cadence.day(on: date, calendar: calendar)
                 context.fill(Path(roundedRect: rect, cornerRadius: radius),
                              with: .color(state.map(CadenceGrid.fill(for:)) ?? CadenceGrid.ground))
-
-                guard date == today else { continue }
-                let ring = rect.insetBy(dx: -cell * Self.gap * 0.42, dy: -cell * Self.gap * 0.42)
-                context.stroke(Path(roundedRect: ring, cornerRadius: radius * 1.4),
-                               with: .color(CadenceGrid.ringInk(cadence)),
-                               lineWidth: max(1, cell * 0.11))
             }
         }
         .aspectRatio(Self.across / Self.down, contentMode: .fit)

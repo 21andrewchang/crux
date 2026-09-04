@@ -136,7 +136,7 @@ struct SessionDetailView: View {
         session.splitTitleIfNeeded()
         // The check-in happens over the whole screen before the note is ever on it
         // (`CheckInFlow`), so by the time a note opens there is nothing left to answer
-        // — a session begins where a session begins, which is the warm-up. The
+        // — a session begins where a session begins, which is the session page. The
         // walkthrough is taught on the main page and opens there instead, and a
         // session already ended opens on the last page: there is nothing left to log
         // in one, so it is opened to be read rather than written in.
@@ -147,10 +147,11 @@ struct SessionDetailView: View {
         _gate = State(initialValue: TutorialGate())
     }
 
-    /// Where the note opens. The walkthrough owns the main page; a finished session
-    /// opens on its review; everything else opens where a session starts.
+    /// Where the note opens. A finished session opens on its summary — there is
+    /// nothing left to log in one, so it is opened to be read. Everything else opens on
+    /// the page a session is climbed on.
     private static func openingTab(for session: ClimbSession) -> NoteTab {
-        return session.endedAt != nil ? .review : .warmUp
+        return session.endedAt != nil ? .summary : .session
     }
 
     /// Whether the note is being typed in at all — a page, or the name above them.
@@ -285,6 +286,12 @@ struct SessionDetailView: View {
         // it — so a button is live because the thing it was waiting for is written down.
         // `initial` because a note opened with two climbs already in it must arrive with
         // the folder button lit rather than waiting for the next keystroke.
+        // The bar belongs to the session page. Both bars read this off the gate — see
+        // `TutorialGate.pageTakesRows` — so the keyboard's clone, which is hosted once
+        // and never rebuilt, dims and goes deaf with the parked one.
+        .onChange(of: tab, initial: true) { _, page in
+            gate.pageTakesRows = page.usesBlocks
+        }
         .onChange(of: gateSignature, initial: true) { _, _ in
             guard !gate.isFinished else { return }
             gate.draft(kind: draftKind, text: draftText)
@@ -318,6 +325,10 @@ struct SessionDetailView: View {
             // The structured page reads the tree, so the tree has to exist. Additive
             // and once-only: `bodyText` is left exactly as it is, and clearing
             // bumping `blocksVersion` builds it again from scratch.
+            // The warm-up is a folder on the session page now, not a page of its own.
+            // Before the tree is read, so a note built here is built off the merged
+            // prose rather than off a page nothing will ever draw again.
+            session.mergeWarmUpIfNeeded()
             if session.blocksVersion < NoteBlockMigration.version {
                 NoteBlockMigration.build(for: session, in: modelContext)
                 try? modelContext.save()
@@ -528,7 +539,7 @@ struct SessionDetailView: View {
     private func pageScrolled(_ distance: CGFloat, from page: NoteTab) {
         // Kept whether or not this page is the current one: it is what the head travels
         // to when the page is turned back to, and by then nothing is reporting.
-        if page.usesBlocks { headerScroll.parked[page] = max(0, distance) }
+        if page.parksScroll { headerScroll.parked[page] = max(0, distance) }
         guard page == tab else { return }
         headerScroll.travel = max(0, distance)
     }
@@ -620,19 +631,17 @@ struct SessionDetailView: View {
                 set: { caretWanted = $0 })
     }
 
-    /// One page. Three of the four are editors; the review is not a document at all —
-    /// it is counted off what the other three logged, so it is built rather than typed
-    /// into. See `SessionReviewView`.
+    /// One page. Four pages, four kinds of thing: a form, a tree, a count, and a
+    /// document. Only the last of them has a caret in it.
     @ViewBuilder
     private func page(for page: NoteTab) -> some View {
-        if page == .review {
+        if page == .summary {
             SessionReviewView(session: session,
                               topInset: headerBottom,
                               onChange: saveChanges,
                               onEnd: {})
         } else if page.usesBlocks {
-            // The warm-up and the main page, both built from the tree. The editor is
-            // down to the pages nobody logs a session on.
+            // The one page a session is logged on, built from the tree.
             SessionBlockView(
                 session: session,
                 tab: page,
@@ -684,6 +693,14 @@ struct SessionDetailView: View {
                 reveal: page == tab ? pendingReveal : nil,
                 onRevealed: { pendingReveal = nil }
             )
+        } else if page == .journal {
+            SessionJournalView(session: session,
+                               topInset: headerBottom,
+                               keyboardHeight: keyboardHeight,
+                               onChange: saveChanges,
+                               onScroll: { pageScrolled($0, from: page) },
+                               onFocusChange: { focusChanged(page, focused: $0) },
+                               isCurrent: page == tab)
         } else {
             // The check-in, and the only page left that is neither a document nor
             // counted: one card, hosted directly. See `CheckInPage`.
@@ -722,6 +739,24 @@ struct SessionDetailView: View {
     /// `systemBarGlyph`'s `opacity` is for, and the reason it exists at all.
     private func lockedFade(_ tool: TutorialGate.Tool) -> Double {
         gate.isLit(tool) ? 1 : TutorialGate.lockedOpacity
+    }
+
+    /// Runs a bar button's action only if the reveal has handed that button over.
+    ///
+    /// The lock has to live in the action, not on the view. `allowsHitTesting` is
+    /// discarded by the system bottom bar for exactly the reason `.opacity` and `.font`
+    /// are — the bar re-renders a toolbar item its own way — so the four items were
+    /// dark and still fully tappable. Which meant somebody on their first ever session
+    /// could press the barely-visible camera and open a recorder the app had not taught
+    /// them yet, in a state (no climb, no focus) nothing downstream had ever been walked
+    /// through. Invisible-but-live is the worst of both: nothing on screen says the
+    /// button is there, and pressing it does something anyway.
+    ///
+    /// Not `.disabled`, which would work but dims a second time by an amount of the
+    /// system's choosing — the exact drift between the two bars that `systemBarGlyph`'s
+    /// baked-in fade exists to avoid. This changes nothing about how the bar draws.
+    private func locked(_ tool: TutorialGate.Tool, _ action: @escaping () -> Void) -> () -> Void {
+        { if gate.isLit(tool) { action() } }
     }
 
     @ToolbarContentBuilder
@@ -771,9 +806,7 @@ struct SessionDetailView: View {
         // draw one identical image, and the icons hold their size through the
         // keyboard swap.
         ToolbarItemGroup(placement: .bottomBar) {
-            Button {
-                askForDraft(.folder)
-            } label: {
+            Button(action: locked(.folder) { askForDraft(.folder) }) {
                 Label { Text("New Folder") } icon: {
                     // A folder, not "AA": a section is a group of climbs, and the old
                     // mark named the typographic operation that happened to make one.
@@ -788,9 +821,7 @@ struct SessionDetailView: View {
             .labelStyle(.iconOnly)
             .dampedToolbarMorph()
             .allowsHitTesting(gate.isLit(.folder))
-            Button {
-                askForDraft(.climb)
-            } label: {
+            Button(action: locked(.climb) { askForDraft(.climb) }) {
                 Label { Text("New Climb") } icon: {
                     // A circle, not a plus: it is the mark a climb wears on the page,
                     // so the button shows the thing it makes. The rest of this bar
@@ -805,7 +836,7 @@ struct SessionDetailView: View {
             .labelStyle(.iconOnly)
             .dampedToolbarMorph()
             .allowsHitTesting(gate.isLit(.climb))
-            Button(action: startAttempt) {
+            Button(action: locked(.attempt) { startAttempt() }) {
                 Label { Text("Record Attempt") } icon: {
                     systemBarGlyph("video.fill", opacity: lockedFade(.attempt))
                 }
@@ -816,7 +847,7 @@ struct SessionDetailView: View {
             // Last in the group, past the camera: a focus is what you set once the go
             // is behind you and you are sitting the rest out, so it sits at the end of
             // the row rather than in the middle of the things you reach for first.
-            Button { askForDraft(.focus) } label: {
+            Button(action: locked(.focus) { askForDraft(.focus) }) {
                 Label { Text("New Focus") } icon: {
                     // Second of the four, ahead of the camera: `FocusBanner` draws
                     // over the camera preview, so learning it first is what puts a
@@ -859,12 +890,11 @@ struct SessionDetailView: View {
 
     /// The page the bar's buttons write onto: whichever structured page is open.
     ///
-    /// Every one of the helpers below used to say `.main` outright, from when that was
-    /// the only page built out of blocks. Now that the warm-up is one too, a climb added
-    /// while the warm-up is open has to be filed on the warm-up — same tree, same
-    /// shapes, different tab. The fallback is only for the two pages that have no blocks
-    /// at all, where none of this is reachable anyway.
-    private var blockTab: NoteTab { tab.usesBlocks ? tab : .main }
+    /// There is only one of them now — the warm-up and the main page were folded
+    /// together — so the fallback is the same page as the answer. It stays as a name
+    /// rather than being written out at every call site: the tree is filed by tab, and
+    /// which tab that is has already changed once.
+    private var blockTab: NoteTab { .session }
 
     /// Where a new top-level thing goes: under the last section on the page, or at the
     /// page's own end when there isn't one. A section is top-level and everything
@@ -1283,8 +1313,8 @@ struct SessionDetailView: View {
     /// the type-checker's budget that one more argument on the attempt sheet tipped it
     /// into "unable to type-check in reasonable time".
     private func scrollPosition(of page: NoteTab) -> CGFloat {
-        page.usesBlocks ? (headerScroll.parked[page] ?? 0)
-                        : 0
+        page.parksScroll ? (headerScroll.parked[page] ?? 0)
+                         : 0
     }
 
     /// The camera and the page that follows it, as a method rather than inline in the

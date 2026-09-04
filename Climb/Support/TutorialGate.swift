@@ -87,8 +87,25 @@ final class TutorialGate {
     /// consulted again.
     var isFinished: Bool { unlocked.count == Tool.allCases.count }
 
-    /// Whether a button answers a tap and draws at full strength.
-    func isLit(_ tool: Tool) -> Bool { unlocked.contains(tool) }
+    /// Whether the page on screen has anywhere to put what these buttons make.
+    ///
+    /// All four write a row onto the session page — a climb, a folder, a focus and a go
+    /// are all rows there, and nowhere else. Pressed from the journal, the summary or
+    /// the check-in they still fired: the camera opened, recorded, and filed the go onto
+    /// a page you were not looking at, and a new climb opened a draft row on a page that
+    /// does not draw drafts. A recording made and then apparently vanished is the worst
+    /// version of that, because it cannot be made again.
+    ///
+    /// It rides on the gate rather than in an object of its own because this is the one
+    /// live thing both bars already watch. The keyboard's bar is hosted once and kept —
+    /// rebuilding it would tear the accessory out from under a live keyboard — so
+    /// anything it has to answer to mid-edit has to reach it as a reference, and there
+    /// is no sense in threading a second one down the same channel.
+    var pageTakesRows = true
+
+    /// Whether a button answers a tap and draws at full strength. Both halves: the
+    /// reveal has to have handed it over, and the page has to have room for it.
+    func isLit(_ tool: Tool) -> Bool { pageTakesRows && unlocked.contains(tool) }
 
     /// One gate per note. Starts at the foot of the ladder and is climbed by `read`.
     init() {

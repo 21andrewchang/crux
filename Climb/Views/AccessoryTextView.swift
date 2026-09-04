@@ -30,6 +30,18 @@ struct AccessoryTextView: UIViewRepresentable {
     @Binding var isFocused: Bool
     /// Return pressed, or the field left. A name is one line, so Return means done.
     var onCommit: () -> Void = {}
+    /// Whether Return puts a line break in rather than putting the keyboard down.
+    ///
+    /// Off for a name, which is the field this was written for: a name is one line, the
+    /// wrap is for a long one rather than for a second paragraph, and the key that would
+    /// break it should end it instead. On for the journal, which is a page of writing —
+    /// a page you cannot start a new paragraph on without the keyboard vanishing is a
+    /// page you write one paragraph on.
+    var takesNewlines = false
+    /// How the keyboard capitalises. Words for a name — every climb and every session is
+    /// named like a title — and sentences for prose, where a capital on every word is
+    /// something to go back and undo.
+    var capitalization: UITextAutocapitalizationType = .words
 
     @Environment(\.noteBarActions) private var actions
 
@@ -44,8 +56,8 @@ struct AccessoryTextView: UIViewRepresentable {
         // has to land on the same line as the pills under it.
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
-        view.autocapitalizationType = .words
-        view.returnKeyType = .done
+        view.autocapitalizationType = capitalization
+        view.returnKeyType = takesNewlines ? .default : .done
         view.tintColor = .white
         view.adjustsFontForContentSizeCategory = false
         return view
@@ -154,13 +166,13 @@ struct AccessoryTextView: UIViewRepresentable {
             parent.onCommit()
         }
 
-        /// Return is Done. A name is one line — the wrap is for a long name, not for a
-        /// second paragraph — so the key that would put a break in it puts the keyboard
-        /// down instead.
+        /// Return is Done, unless the field takes newlines. A name is one line — the
+        /// wrap is for a long name, not for a second paragraph — so the key that would
+        /// put a break in it puts the keyboard down instead. See `takesNewlines`.
         func textView(_ view: UITextView,
                       shouldChangeTextIn range: NSRange,
                       replacementText text: String) -> Bool {
-            guard text == "\n" else { return true }
+            guard text == "\n", !parent.takesNewlines else { return true }
             view.resignFirstResponder()
             return false
         }

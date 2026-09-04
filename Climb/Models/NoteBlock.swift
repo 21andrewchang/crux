@@ -38,7 +38,7 @@ final class NoteBlock {
 
     /// Which page of the note this block is on. `NoteTab.rawValue`; only meaningful on
     /// a top-level block, since a child is on whatever page its parent is.
-    var tabRaw: Int = NoteTab.main.rawValue
+    var tabRaw: Int = NoteTab.session.rawValue
 
     var parent: NoteBlock?
 
@@ -96,7 +96,7 @@ final class NoteBlock {
     /// longer in the note.
     var isSpent: Bool { goList.contains { $0.deletedAt == nil } }
 
-    init(kind: Kind, tab: NoteTab = .main, order: Int = 0, text: String = "") {
+    init(kind: Kind, tab: NoteTab = .session, order: Int = 0, text: String = "") {
         self.id = UUID()
         self.kindRaw = kind.rawValue
         self.tabRaw = tab.rawValue
@@ -151,8 +151,13 @@ final class NoteBlock {
         set { kindRaw = newValue.rawValue }
     }
 
+    /// The retired warm-up page reads as the session page, which is what it was
+    /// merged into. That is not only belt-and-braces for a block
+    /// `ClimbSession.mergeWarmUpIfNeeded` has not reached yet — it is also what a block
+    /// written by a *later* build, on a page this one has never heard of, falls back to,
+    /// which is better than it vanishing off every page at once.
     var tab: NoteTab {
-        get { NoteTab(rawValue: tabRaw) ?? .main }
+        get { NoteTab(rawValue: tabRaw) ?? .session }
         set { tabRaw = newValue.rawValue }
     }
 

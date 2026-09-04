@@ -146,7 +146,10 @@ struct SessionListView: View {
             // list with one button on it: the first thing the app does with the money
             // is start the thing it was bought for.
             .task { startFirstSessionIfNeeded() }
-            .navigationTitle("Sessions")
+            // Empty and inline: the page draws its own title as the first row of the
+            // list so that readiness can sit on that line — see `list`.
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, tokens: $tokens, prompt: Text("Search")) { kind in
                 Label(kind.title, systemImage: kind.symbol)
             }
@@ -268,6 +271,33 @@ struct SessionListView: View {
     /// behind, `secondarySystemGroupedBackground` for the card.
     private var list: some View {
         List {
+            // The page's own title row, drawn rather than left to the navigation bar.
+            //
+            // The bar's large title has no accessory slot — nothing can be put on that
+            // line beside it — and readiness has to sit there: it is the one key that
+            // covers the whole page rather than the graph, since every row in both
+            // cards carries a readiness figure and only the live week has bars. A key
+            // in the week heading would have claimed a scope it does not have.
+            //
+            // So the system title goes inline and empty and this takes its place. The
+            // cost is the back button on a pushed session, which reads "Back" now
+            // instead of "Sessions"; the gain is a title line that can hold something.
+            if !isSearching {
+                Section {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Sessions")
+                            .font(.largeTitle.weight(.bold))
+                            .foregroundStyle(Color.paper)
+                        Spacer(minLength: 12)
+                        LegendKey(Readiness.high, "Readiness")
+                    }
+                    // Level with the calendar and the week headings under it, so the
+                    // page has one left edge all the way down.
+                    .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 2, trailing: 20))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            }
             // Above the weeks and outside them, with no card under it and nothing said
             // about it. It is the year, and a panel drawn round it would make it a
             // widget on the page rather than the top of the page.
@@ -293,7 +323,7 @@ struct SessionListView: View {
             // not drawn: an empty "This Week" is a reproach, and the list is a record
             // rather than a chart of what is missing.
             if !thisWeek.isEmpty {
-                card("This Week", sessions: thisWeek)
+                card("This Week", sessions: thisWeek, graph: true)
             }
             if !history.isEmpty {
                 card("History", sessions: history)
@@ -307,9 +337,28 @@ struct SessionListView: View {
     }
 
     /// One titled card of session rows.
-    private func card(_ title: String, sessions rows: [ClimbSession]) -> some View {
+    ///
+    /// The live week takes a graph between its heading and its card — on the page
+    /// rather than inside the block, like the calendar at the top of the list. Both are
+    /// readings taken *of* the sessions, and a chart sharing a card with them reads as
+    /// the first row of the list, which is the one thing it is not. History does not get
+    /// one: a graph of forty weeks folded together is not a week, and the whole argument
+    /// of the chart is that a week is the frame.
+    private func card(_ title: String, sessions rows: [ClimbSession], graph: Bool = false) -> some View {
         Section {
-            weekHeading(title)
+            weekHeading(title, legend: graph)
+            if graph {
+                WeekBars(days: WeekBars.days(of: rows, calendar: calendar))
+                    // Six points inside the heading and the card edge below it, which
+                    // are the same line. Flush with them read as tight — a bar is a
+                    // shape rather than a line of text, and it wants a little air where
+                    // a letter does not. Level with the row text inside the card (40)
+                    // was the other extreme: that inset belongs to the card, and out
+                    // here it only looked like padding the card left behind.
+                    .listRowInsets(EdgeInsets(top: 4, leading: 26, bottom: 18, trailing: 26))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, session in
                 NavigationLink {
                     SessionDetailView(session: session)
@@ -340,10 +389,18 @@ struct SessionListView: View {
     /// The week's name. A row rather than a section header, because a plain list pins
     /// its headers to the top as you scroll — and these are labels on a run of
     /// sessions, not signposts worth holding on screen.
-    private func weekHeading(_ title: String) -> some View {
-        Text(title)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
+    /// The live week carries the graph's key on the end of this line — see
+    /// `WeekBars.Legend` for why it lives here rather than over the bars.
+    private func weekHeading(_ title: String, legend: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+            if legend {
+                Spacer(minLength: 12)
+                WeekBars.Legend()
+            }
+        }
             .listRowInsets(EdgeInsets(top: 16, leading: 20, bottom: 8, trailing: 20))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)

@@ -650,6 +650,40 @@ struct ProfileView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// The one decision on the screen: buy, continue, or the pledge that stands in for
+    /// both while the wall is off. Held apart from the column so it can be laid out
+    /// against the window — see the inset that installs it.
+    private var wayForward: some View {
+        Group {
+            if Onboarding.showsPaywall {
+                PurchaseFooter(plan: $plan, onPurchase: onFinish,
+                               replay: Self.restartsForDevelopment ? onboarding.reset : nil)
+            } else if wayOut {
+                freeContinue
+                    .transition(.opacity)
+            } else {
+                HoldToCommit(progress: holdProgress, holding: holding)
+                    .transition(.opacity)
+            }
+        }
+        // One height for whatever is in it, anchored to the bottom. The two things that
+        // live here are different sizes, and without this the swap between them moved
+        // the plan and the spacing around it — a layout change dressed up as an
+        // animation, at the exact moment the screen is meant to be still.
+        .frame(height: HoldToCommit.height, alignment: .bottom)
+        .frame(maxWidth: 430)
+        .padding(.horizontal, 24)
+        // Twelve points was the margin for as long as the bottom safe area could be
+        // relied on to hold the home indicator's worth of room underneath it. In an iPad
+        // compatibility window there is no such inset reported and the glass stops at the
+        // window's own edge, so twelve points put the label into the frame. This is the
+        // margin drawn rather than inherited.
+        .padding(.bottom, 34)
+        .opacity(finished ? 1 : 0)
+        .offset(y: finished ? 0 : 16)
+        .animation(.spring(response: 0.6, dampingFraction: 0.88), value: finished)
+    }
+
     private var salesColumn: some View {
         VStack(spacing: 0) {
             // The chart and the grades under it travel together. On the first beat the
@@ -753,26 +787,6 @@ struct ProfileView: View {
                     .padding(.bottom, 76)
             }
 
-            Group {
-                if Onboarding.showsPaywall {
-                    PurchaseFooter(plan: $plan, onPurchase: onFinish,
-                                   replay: Self.restartsForDevelopment ? onboarding.reset : nil)
-                } else if wayOut {
-                    freeContinue
-                        .transition(.opacity)
-                } else {
-                    HoldToCommit(progress: holdProgress, holding: holding)
-                        .transition(.opacity)
-                }
-            }
-            // One height for whatever is in it, anchored to the bottom. The two things
-            // that live here are different sizes, and without this the swap between them
-            // moved the plan and the spacing around it — a layout change dressed up as
-            // an animation, at the exact moment the screen is meant to be still.
-            .frame(height: HoldToCommit.height, alignment: .bottom)
-                .opacity(finished ? 1 : 0)
-                .offset(y: finished ? 0 : 16)
-                .animation(.spring(response: 0.6, dampingFraction: 0.88), value: finished)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { columnHeight = $0 }
         // Nothing to tap through: the screen plays itself, and what is under it when it
@@ -787,7 +801,38 @@ struct ProfileView: View {
         // labels crowded the status bar and the whole thing read as having slipped.
         .padding(.top, Self.columnDrop)
         .padding(.bottom, 12)
+        // The way out is measured off the screen, not off the artwork.
+        //
+        // It used to be the last row of the column, which is fine for as long as the
+        // column is the height of a phone: everything above it is fixed furniture, the
+        // spacer swallows the slack, and the pledge lands just inside the bottom margin.
+        // On an iPad — where an iPhone app runs in a window the user can throw open to
+        // 1180 points — the sums came out about ten points from the edge, and App Review
+        // got the screen where "Hold to Commit" fell off the bottom of it. What they saw
+        // was a print with no label and no way on, which is indistinguishable from a
+        // hung app, and they were right to call it one.
+        //
+        // As an inset it is laid out against the window before the column is given what
+        // is left, so the one control on the screen cannot be the thing that overflows,
+        // whatever is stacked above it and whatever shape the glass turns out to be.
+        // Phone-shaped wherever it is shown. The composition is drawn for a column about
+        // this wide — the chart against the margins, the grade filling the width — and
+        // stretched across an iPad it is not a bigger version of itself, it is the same
+        // furniture adrift in a field of black. Clamped and centred, a big screen shows
+        // the screen that was designed rather than a wider one nobody drew.
+        .frame(maxWidth: 430)
+        // And a ceiling on the height for the same reason as the width. The column is
+        // composed against a phone's worth of room: the spacer between the chart and the
+        // plan is there to take up the slack of a few dozen points, not of four hundred.
+        // Let loose on an iPad it stretched into a void with the artwork stranded at one
+        // end and the pledge at the other. Capped, the whole composition sits centred at
+        // the proportions it was drawn at.
+        .frame(maxHeight: 900)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // After the screen-filling frame, not before it: an inset applied to the column
+        // alone lands on the column's own content box, which is the very thing that was
+        // overflowing. It has to be the full glass it is measured against.
+        .safeAreaInset(edge: .bottom, spacing: 0) { wayForward }
         .background(Color.black)
         // The whole screen is the button. There is exactly one thing to do here and
         // nowhere else to put a finger, so drawing a target around part of the glass

@@ -103,7 +103,8 @@ enum CheckIn {
               quality: [1.00, 0.75, 0.50, 0.25, 0]),
     ]
 
-    /// Where the question that can overrule the score sits in `fields`.
+    /// Where the two questions that can overrule the score sit in `fields`.
+    static let soreness = 3
     static let fingers = 4
 
     /// What an unanswered question is stored as.
@@ -136,9 +137,9 @@ enum CheckIn {
     /// its own coefficients, and the literature is clear that weighting a wellness
     /// questionnaire does not make it more sensitive than summing it — Hooper has been
     /// an unweighted sum since 1995. What the weights were really trying to say was
-    /// that fingers matter more, and that belongs in `verdict` as a rule that can stop
-    /// a session outright, not smeared into a mean where a good night's sleep can
-    /// average it away.
+    /// that fingers and soreness matter more, and that belongs in `verdict` as a rule
+    /// that can cap the day outright, not smeared into a mean where a good night's
+    /// sleep can average it away.
     static func readiness(_ answers: [Int]) -> Int? {
         guard answers.count == fields.count else { return nil }
         var total = 0.0
@@ -153,15 +154,14 @@ enum CheckIn {
     /// else: the words, the colour the number is drawn in, and the advice underneath
     /// are all read off this, so they cannot drift apart from each other.
     enum Band {
-        case send, good, easy, light, rest
+        case send, training, volume, rest
 
         var headline: String {
             switch self {
             case .send: "Send day"
-            case .good: "Good to go"
-            case .easy: "Easy session"
-            case .light: "Light day"
-            case .rest: "Rest"
+            case .training: "Training day"
+            case .volume: "Volume day"
+            case .rest: "Rest day"
             }
         }
 
@@ -171,30 +171,55 @@ enum CheckIn {
         var rank: Int {
             switch self {
             case .send: 0
-            case .good: 1
-            case .easy: 2
-            case .light: 3
-            case .rest: 4
+            case .training: 1
+            case .volume: 2
+            case .rest: 3
             }
         }
 
         var advice: String {
             switch self {
             case .send: "Go at the project. This is the day you saved it for."
-            case .good: "Train as planned. Nothing here to work around."
-            case .easy: "Technique or endurance. Keep the crimp volume down."
-            case .light: "Movement quality only. Nothing anywhere near a limit."
+            case .training: "Train as planned. Nothing here to work around."
+            case .volume: "Mileage and technique. Nothing at a limit today."
             case .rest: "Nothing here says train. The session you skip is not the one that hurts you."
             }
         }
     }
 
+    /// Four rungs, and the thresholds are not the even twenties they were.
+    ///
+    /// A rung has to name a different thing to do, and five did not. "Easy session —
+    /// technique or endurance" and "Light day — movement quality only" were one
+    /// instruction at two volumes, and nobody can act on the difference. Four is what
+    /// there actually are, and each is a session you would plan on purpose: a send day,
+    /// a training day, a volume day, a rest day. It is also what `CadenceGrid` draws,
+    /// which used to have to fold two of the five together to get there.
+    ///
+    /// They are named as kinds of day for that reason. The set before this ran "Send
+    /// day", "Good to go", "Back off", "Rest" — two of them naming a day and two of
+    /// them phrases about you, and the odd one out was an order, which no other rung
+    /// was. A day is also the thing you can go and have.
+    ///
+    /// The thresholds sit on the distribution rather than on round numbers, because
+    /// this score is the mean of five bounded items and a mean piles up in the middle.
+    /// Across all 3,125 answer sets the even twenties came out 4% / 28% / 46% / 20% /
+    /// 1.8% — one band swallowing half of it and another that from the score alone
+    /// essentially never fired, and that is with answers spread evenly, which real ones
+    /// are not. These land nearer 4% / 54% / 34% / 8%: most days you train as planned,
+    /// a third of them you ease off, and the two ends stay rare enough to mean
+    /// something when they turn up.
+    ///
+    /// They can afford to be this generous because the mean is no longer the only thing
+    /// with a say. `verdict` caps the day on fingers and on soreness whatever the
+    /// average says, so the average does not have to hedge against the one bad answer
+    /// it would otherwise have to smuggle in — it can be honest that most days are fine
+    /// and let the caps catch the days that are not.
     static func band(for score: Int) -> Band {
         switch score {
         case 80...: .send
-        case 60..<80: .good
-        case 40..<60: .easy
-        case 20..<40: .light
+        case 45..<80: .training
+        case 25..<45: .volume
         default: .rest
         }
     }
@@ -205,7 +230,7 @@ enum CheckIn {
         /// What to actually do about it, in one sentence.
         let advice: String
         /// Which band the number is drawn in — the band the score falls in, except
-        /// where a finger overrules it.
+        /// where a finger or a soreness cap overrules it.
         let band: Band
     }
 
@@ -222,7 +247,7 @@ enum CheckIn {
         // the colour if that is easier: an orange finger or a red one stops the
         // session, a yellow one does not.
         if answers[fingers] >= 3 {
-            // `.rest`, not `.light`: this is the strongest thing the card ever says,
+            // `.rest`, not `.volume`: this is the strongest thing the card ever says,
             // and it has to be drawn as such. Filed under the lighter band it came out
             // in the muted red — the same step a merely middling day gets — which is
             // the card whispering the one verdict it should not whisper.
@@ -233,27 +258,36 @@ enum CheckIn {
 
         let scored = band(for: score)
 
-        // Everything the finger has left to say, now that the two answers that stop a
-        // session outright are behind us. It is asked as *pain*, and pain is not a
-        // fifth of a mood — one 0.5 divided across five questions is a rounding error,
-        // which is how four good answers and a middling finger used to come to 90 and
-        // read as "Send day — go at the project". So it is a rule rather than a term
-        // in the mean, and it has a rung for each answer: the question offers five and
-        // a verdict that spends only three of them is asking for detail it then throws
-        // away.
-        guard let ceiling = ceiling(forFinger: answers[fingers]) else {
+        // Everything the two loud questions have left to say, now that the answers that
+        // stop a session outright are behind us. Both are asked as *symptoms*, and a
+        // symptom is not a fifth of a mood — one 0.5 divided across five questions is a
+        // rounding error, which is how four good answers and a middling finger used to
+        // come to 90 and read as "Send day — go at the project". So they are rules
+        // rather than terms in the mean, and each has a rung per answer: a question
+        // offers five and a verdict that spends only three of them is asking for detail
+        // it then throws away.
+        //
+        // Fingers first in the list, and the pick below keeps the first of equals: on a
+        // tie both are telling you to back off, and the finger's sentence is the more
+        // specific one about how.
+        let capped = [
+            (ceiling(forFinger: answers[fingers]), advice(forFinger: answers[fingers])),
+            (ceiling(forSoreness: answers[soreness]), advice(forSoreness: answers[soreness])),
+        ].compactMap { pair in pair.0.map { ($0, pair.1) } }
+
+        // The worst thing either of them says. `max(by:)` replaces only on a strict
+        // improvement, so an equal soreness never displaces the finger above it.
+        guard let (cap, line) = capped.max(by: { $0.0.rank < $1.0.rank }) else {
             return Verdict(headline: scored.headline, advice: scored.advice, band: scored)
         }
-        // The finger only speaks when it has something worse to say than the average
-        // already did. Below these bands the card is telling you to back off anyway,
-        // in its own words, and a finger line stapled under "nothing anywhere near a
-        // limit" is the card saying the same thing twice.
-        guard ceiling.rank >= scored.rank else {
+        // A cap only speaks when it has something worse to say than the average already
+        // did. Below these bands the card is telling you to back off anyway, in its own
+        // words, and a soreness line stapled under "nothing anywhere near a limit" is
+        // the card saying the same thing twice.
+        guard cap.rank >= scored.rank else {
             return Verdict(headline: scored.headline, advice: scored.advice, band: scored)
         }
-        return Verdict(headline: ceiling.headline,
-                       advice: advice(forFinger: answers[fingers]),
-                       band: ceiling)
+        return Verdict(headline: cap.headline, advice: line, band: cap)
     }
 
     /// The best today is allowed to be called, given what the fingers said — or nothing
@@ -267,10 +301,35 @@ enum CheckIn {
     private static func ceiling(forFinger answer: Int) -> Band? {
         switch answer {
         // Low: no limit work on anything small, but the session stands.
-        case 1: .good
+        case 1: .training
         // Medium: the fingers come off the menu. Movement, technique, big holds.
-        case 2: .easy
+        case 2: .volume
         // None, and the two that were already turned away above.
+        default: nil
+        }
+    }
+
+    /// The same, for soreness — the whole ladder one rung softer, and it never reaches
+    /// `.rest`.
+    ///
+    /// Softer because sore muscles are residue and a sore tendon is damage: soreness is
+    /// what training is supposed to leave behind, so the answer that stops a session on
+    /// the finger question is a normal Tuesday on this one. But it is not nothing
+    /// either, which is the whole reason it is here and not left to the mean. Severe
+    /// soreness is a body that cannot produce force today, and no amount of sleep on
+    /// the other side of the average makes that a good day to try — the mean would let
+    /// four clean answers carry a wrecked one up into "Good to go", and that is the
+    /// reading this exists to stop.
+    private static func ceiling(forSoreness answer: Int) -> Band? {
+        switch answer {
+        // Medium: sore enough that today is not the day you spend a project attempt on.
+        case 2: .training
+        // High and severe both land here, and the band is as far as this question is
+        // allowed to push the day — soreness never forces a rest. What separates them
+        // is `advice(forSoreness:)`, which still has a line each: the colour says how
+        // far to back off and the sentence says how far past that you are.
+        case 3, 4: .volume
+        // None and low: this is just what training feels like.
         default: nil
         }
     }
@@ -281,5 +340,16 @@ enum CheckIn {
         answer == 1
             ? "Fingers aren't quiet. Train as planned, but nothing at a limit on small holds."
             : "Big holds and movement. No hangboard, no small crimps, and stop if it sharpens."
+    }
+
+    /// The same for soreness, one line per answer. It talks about warm-ups and effort
+    /// where the finger lines talk about hold size, because that is the lever soreness
+    /// actually has.
+    private static func advice(forSoreness answer: Int) -> String {
+        switch answer {
+        case 2: "Sore, but that's just training. Nothing at a limit today."
+        case 3: "Warm up long and keep it submaximal. Volume and technique, nothing close to a limit."
+        default: "Movement quality only. If it hasn't loosened off by the end of the warm-up, take the day."
+        }
     }
 }

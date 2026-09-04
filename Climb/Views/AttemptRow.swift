@@ -284,12 +284,18 @@ struct EffortPill: View {
         let tint = effort?.color ?? Color(uiColor: .systemGray)
         Text(effort?.label ?? "Effort")
             .font(Font(Self.font))
-            .foregroundStyle(effort == nil ? Color(uiColor: .secondaryLabel) : tint)
+            // The word is never the colour now, only the capsule behind it. The ramp's
+            // low end is a dark purple — see `Exertion` — and dark purple text on black
+            // is a word you have to hunt for, which is the same call `EffortButton`
+            // already made for the same reason.
+            .foregroundStyle(effort == nil ? Color(uiColor: .secondaryLabel) : Color.paper)
             .padding(.horizontal, Self.padding.horizontal)
             .frame(height: Self.height)
             // A capsule, not a rounded box: a continuous curve at half the height
             // reads as a squircle, so the ends are drawn circular.
-            .background(tint.opacity(effort == nil ? 0.14 : 0.22), in: .capsule)
+            // A shade stronger than it was for a rated go, so the dark end of the
+            // ramp still reads as a colour rather than as an unfilled capsule.
+            .background(tint.opacity(effort == nil ? 0.14 : 0.34), in: .capsule)
             .fixedSize()
     }
 }

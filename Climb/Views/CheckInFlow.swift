@@ -389,18 +389,21 @@ extension CheckIn {
 extension CheckIn.Band {
     /// Where this verdict sits on the readiness scale — see `Readiness`.
     ///
-    /// Only the two ends carry a hue. "Send day" is a real instruction and so is
-    /// "Rest"; "Good to go" and "Easy session" are the app telling you it has nothing
-    /// to add, and they are drawn as such. The old version gave all five their own
-    /// colour off the hold table, which coloured every day and so distinguished none
-    /// of them — and borrowed the wall's greens and reds to say something about your
-    /// body, which is the one thing tape must never mean.
+    /// One rung per band, and the cadence chart's shape: three greens stepping down,
+    /// then red for the one day the app says don't load it. Red is scarce on purpose —
+    /// a volume day is still a day you turned up, and it draws as the dimmest green. Same reading, same colours, so the block on the profile
+    /// and the number on this card do not have to be learned separately — see
+    /// `Readiness`, which owns the ramp both of them draw from.
+    ///
+    /// "Good to go" and "Easy session" shared a grey until it turned out that meant an
+    /// 80 held down to "Good to go" by a sore finger was drawn in exactly the grey a 45
+    /// gets — the number said one thing and the colour said another, and the colour is
+    /// the half that gets read first.
     var tint: Color {
         switch self {
         case .send: Readiness.high
-        case .good: Readiness.normal
-        case .easy: Readiness.normal
-        case .light: Readiness.dipping
+        case .training: Readiness.steady
+        case .volume: Readiness.fading
         case .rest: Readiness.low
         }
     }

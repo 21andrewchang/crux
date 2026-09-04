@@ -22,6 +22,28 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.25), value: onboarding.hasSeenIntro)
         .animation(.easeInOut(duration: 0.25), value: onboarding.phase)
+        // The warm-up page is gone: it is a folder on the session page now. Swept
+        // across every note at launch rather than only as one is opened, because the
+        // list reads notes it has not opened — the row's preview, the climb names, and
+        // everything search indexes — and a note still holding its climbs on a page
+        // nothing draws reads as a note with nothing in it.
+        //
+        // Idempotent and quiet: a note with nothing left on the old page is untouched,
+        // so this is a no-op on every launch after the first.
+        .task {
+            var merged = 0
+            let sessions = (try? modelContext.fetch(FetchDescriptor<ClimbSession>())) ?? []
+            for session in sessions {
+                let before = session.warmUpText
+                let onOldPage = session.blockList.contains {
+                    $0.parent == nil && $0.tabRaw == ClimbSession.legacyWarmUpTab
+                }
+                guard !before.isEmpty || onOldPage else { continue }
+                session.mergeWarmUpIfNeeded()
+                merged += 1
+            }
+            if merged > 0 { try? modelContext.save() }
+        }
         // What the App Store says is owned, asked for once at launch and then listened
         // for. Both halves matter: without the refresh a subscriber is locked out of
         // their own sessions until they buy again, and without the listener a lapsed
