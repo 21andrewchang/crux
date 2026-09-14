@@ -199,6 +199,7 @@ struct TodayView: View {
             .searchable(text: $searchText, tokens: $tokens, prompt: Text("Search")) { kind in
                 Label(kind.title, systemImage: kind.symbol)
             }
+            .searchToolbarBehavior(.minimize)
             // The token takes the colour of the thing it stands for. The field draws a
             // token as its tint at full strength on a wash of the same colour, which is
             // exactly the pair we want and is why this is a tint rather than anything
@@ -237,9 +238,26 @@ struct TodayView: View {
                 //         Label("New Session", systemImage: "square.and.pencil")
                 //     }
                 // }
-                // The search field and nothing else, edge to edge. The slot that used
-                // to sit beside it was holding a place for the rest capsule, and rest
-                // is not something this page does — it went with the capsule.
+                // The one thing on the page you can press, and it is the page's whole
+                // point: get into the session. It was a link in the readiness card's
+                // corner, which made starting look like a footnote to a reading — here
+                // it is the size of the act, in the one colour the page is allowed.
+                ToolbarItem(placement: .bottomBar) {
+                    Button(action: start) {
+                        Text(todaySession == nil ? "Start Session" : "Continue Session")
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(Readiness.high)
+                    // The bar sizes its items to their contents and centres the group,
+                    // so the button has to ask for the room itself — otherwise the one
+                    // act on the page comes out the width of the words in it.
+                    .frame(maxWidth: .infinity)
+                }
+                // Search shrinks to a circle beside it and opens back into a field on a
+                // press — the system's own minimized behaviour. A page with one act on
+                // it should not spend its whole bottom row on the thing you do second.
                 DefaultToolbarItem(kind: .search, placement: .bottomBar)
             }
             .navigationDestination(isPresented: $showingSessions) {
@@ -464,33 +482,6 @@ struct TodayView: View {
                         .padding(.top, -TodayView.figureTrim)
                 }
                 Spacer(minLength: 12)
-                Button(action: start) {
-                    HStack(spacing: 2) {
-                        // Only on the way back in. A play mark in front of "Start" is
-                        // the same thing said twice — starting is what a link called
-                        // Start does — where in front of "Continue" it is the one piece
-                        // of information the word is missing: there is a session
-                        // already, and it is sitting there waiting to be picked up.
-                        if todaySession != nil {
-                            Image(systemName: "play.fill")
-                                .font(.system(size: 11, weight: .semibold))
-                                .padding(.trailing, 3)
-                        }
-                        // The word the capsule used to spell out in full. On a link this
-                        // size "Start Session" would be the longest line on the card;
-                        // the card is called Today and there is one thing to start, so
-                        // the noun is already said.
-                        Text(todaySession == nil ? "Start" : "Continue")
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                    }
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Readiness.high)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                // Its own cap-top on the card's top line, level with the figure's.
-                .padding(.top, -TodayView.capTrim(size: 13, weight: .semibold))
             }
             // The verdict on its own line rather than tucked in beside the number. It
             // is not a label on the score — it is the score's conclusion, the two or
@@ -573,6 +564,12 @@ struct TodayView: View {
                 .foregroundStyle(Color.paper)
                 .padding(.horizontal, Self.pageMargin)
                 .padding(.bottom, -2)
+
+            // Which days, before how much. The cards below count; this says what a week
+            // is — these seven, that one is today.
+            WeekDays(days: days)
+                .padding(.horizontal, Self.pageMargin)
+                .padding(.bottom, 2)
 
             metric(title: "Total Volume",
                    mark: "square.stack.3d.up.fill",

@@ -152,3 +152,45 @@ struct LegendKey: View {
         }
     }
 }
+
+/// The week as a calendar row: seven letters, and a mark under each.
+///
+/// The bars inside the cards say how much; this says which days. They are different
+/// questions and the strip could never answer both — a chart small enough to sit on a
+/// figure's baseline has no room for labels, and the letters were the tallest thing in
+/// it when it tried.
+///
+/// Under the week's own name, so the block opens by saying what a week is before it
+/// starts counting: these seven days, that one is today.
+struct WeekDays: View {
+    let days: [WeekBars.Day]
+
+    /// A day you climbed, drawn full; a day you did not, drawn as the same dot faint.
+    /// Not a ring and a disc — one mark at two strengths, which is how every other
+    /// absence on this page is drawn.
+    private static let mark: CGFloat = 7
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(days) { day in
+                VStack(spacing: 7) {
+                    Text(day.label)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(day.isToday ? Color.paper : Color.dim)
+                    Circle()
+                        .fill(colour(for: day))
+                        .frame(width: Self.mark, height: Self.mark)
+                }
+                .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(WeekBars.weekdays[day.id])
+                .accessibilityValue(day.isToday ? "Today" : (day.attempts > 0 ? "\(day.attempts) attempts" : "Rest"))
+            }
+        }
+    }
+
+    private func colour(for day: WeekBars.Day) -> Color {
+        if day.isToday { return .red }
+        return day.attempts > 0 ? Color.paper : Color.paper.opacity(0.25)
+    }
+}
