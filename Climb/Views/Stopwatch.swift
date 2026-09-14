@@ -151,6 +151,13 @@ final class BottomBarModel {
     /// wrong; the system's `\.isSearching` environment value never arrived.
     var searchFieldFocused = false
 
+    /// Rest is a thing on the page that is showing. Opt-in, and only the session note
+    /// opts in: rest is what you do between attempts, so the capsule belongs to the
+    /// page where attempts are. Everywhere else — the dashboard above all — it was a
+    /// control for something you are not doing, standing in the bottom bar and taking
+    /// a bite out of the search field to do it.
+    var restsHere = false
+
     /// The search field is up, and the capsule gets off the screen until it is not.
     ///
     /// The field takes the whole bar when it is active: the system lays it out edge to

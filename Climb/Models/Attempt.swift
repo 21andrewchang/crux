@@ -97,6 +97,26 @@ extension TimeInterval {
 }
 
 extension TimeInterval {
+    /// `4:22` under the hour, `1:04:22` past it — how a session's clock reads.
+    ///
+    /// An hour of leading zero on a number that spends most of its life under sixty
+    /// minutes is an hour of noise, so the hour only appears once there is one. Shared
+    /// between the review page, where the clock is the size of the screen, and the
+    /// Today page, where the same session's time sits beside the button back into it:
+    /// two drawings of one number that disagreed about its shape would read as two
+    /// different numbers.
+    var longClockString: String {
+        let total = max(0, Int(rounded()))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let seconds = total % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
+            : String(format: "%d:%02d", minutes, seconds)
+    }
+}
+
+extension TimeInterval {
     /// `1h 52m` / `47m` — how long a session ran, read off a list row rather than a
     /// timer. No seconds at any length: a row is scanned, and the seconds are noise
     /// at the one place where the number is not moving.

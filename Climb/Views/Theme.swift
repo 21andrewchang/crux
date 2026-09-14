@@ -22,6 +22,16 @@ extension Color {
     /// 0.07 in three different files.
     static let raise = Color(white: 0.06)
 
+    /// A panel: the Today page's blocks, and the card the session list's rows sit in.
+    /// `1C1C1E` — a step brighter than `raise`, which is the difference between a card
+    /// that is a card and one you have to go looking for on a black page.
+    ///
+    /// Written out rather than taken from `secondarySystemGroupedBackground`, which is
+    /// the same colour today and is a system value that belongs to a system list: the
+    /// panels here are not in one, and a fill that moves when Apple changes its grouped
+    /// table styling is not a decision this app has made.
+    static let panel = Color(red: 0.110, green: 0.110, blue: 0.118)
+
     /// Hairlines, dividers, the edge of a chip. Never text.
     static let hairline = Color(white: 0.12)
 

@@ -14,13 +14,15 @@ extension View {
     func bottomBarHost(_ barModel: BottomBarModel) -> some View {
         self
             .overlay {
-                TimerBubble(
-                    stopwatch: barModel.stopwatch,
-                    bottomInset: barModel.timerBottomInset
-                )
+                if barModel.restsHere {
+                    TimerBubble(
+                        stopwatch: barModel.stopwatch,
+                        bottomInset: barModel.timerBottomInset
+                    )
+                }
             }
             .overlay {
-                if barModel.parkedVisible, !barModel.isSearchFieldActive {
+                if barModel.restsHere, barModel.parkedVisible, !barModel.isSearchFieldActive {
                     ZStack(alignment: .bottomTrailing) {
                         Color.clear
                         TimerCapsule(stopwatch: barModel.stopwatch, isLocked: barModel.isRestLocked)

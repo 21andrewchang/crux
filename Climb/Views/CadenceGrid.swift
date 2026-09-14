@@ -251,6 +251,32 @@ struct CadenceCalendar: View {
     private static let rows = 6
     private static let across = 7 + 6 * gap
     private static let down = CGFloat(rows) + CGFloat(rows - 1) * gap
+    /// The air between two months on a page.
+    private static let between: CGFloat = 14
+    /// The month's name above its squares, and the gap under it — measured off the
+    /// type rather than guessed, since the band's whole height is derived from this.
+    private static let label: CGFloat = 13
+    private static let labelGap: CGFloat = 6
+
+    /// How wide the band came out, so it can say how tall it is.
+    @State private var width: CGFloat = 0
+
+    /// The height the squares actually need at this width.
+    ///
+    /// Said out loud because a `ScrollView` is greedy: offered a column with room to
+    /// spare it takes all of it and centres its content, which on a page that does not
+    /// scroll reads as a chart marooned in the middle of a field of black. In a list
+    /// row that never showed, because the row sized itself to what was in it. So the
+    /// band measures its own width and hands back exactly the height three months of
+    /// squares come to — no slack above or below.
+    ///
+    /// The fallback is what a phone-width page comes out at, so the first frame is
+    /// already the right size rather than a jump on the second.
+    private var height: CGFloat {
+        guard width > 0 else { return 110 }
+        let month = (width - Self.between * CGFloat(Self.months - 1)) / CGFloat(Self.months)
+        return month * Self.down / Self.across + Self.labelGap + Self.label
+    }
 
     /// Sunday first. Fixed rather than taken from the locale: the columns are the shape
     /// of the thing, and a block that started on Monday for some readers would not be
@@ -297,6 +323,8 @@ struct CadenceCalendar: View {
             }
             .scrollTargetLayout()
         }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
+        .frame(height: height)
         // Paged rather than free: three months is the unit the thing is drawn in, and a
         // chart left halfway between two of them is a chart with a month cut down the
         // middle of it.
@@ -311,9 +339,9 @@ struct CadenceCalendar: View {
 
     /// One page: three months side by side.
     private func quarter(_ months: [Date]) -> some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: Self.between) {
             ForEach(months, id: \.self) { month in
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: Self.labelGap) {
                     Text(month.formatted(.dateTime.month(.abbreviated)))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Color.dim)

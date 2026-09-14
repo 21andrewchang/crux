@@ -9,6 +9,9 @@ struct SessionDetailView: View {
     @Bindable var session: ClimbSession
     /// Raise the keyboard as the note opens — true only for a note just created.
     var startsEditing = false
+    /// Whether the pause on the clock is one leaving the page put there, and so one
+    /// coming back should lift. A pause thrown by hand on the review page is not.
+    @State private var wasPausedByLeaving = false
     /// The note is standing in for the whole app during onboarding. Its own top-bar
     /// actions — the ellipsis, and Delete under it — are not part of the walkthrough,
     /// so the corner is left to whoever is hosting it (see `RootView`).
@@ -343,7 +346,18 @@ struct SessionDetailView: View {
             // climbed at six read nine hours long the moment it opened. Once only, and
             // never for a session that has already ended: that one is opened to be read.
             if session.endedAt == nil { session.startIfNeeded() }
+            // Back on the page, so the clock is moving again. A no-op on a session
+            // that was never paused, and on one paused by hand from the review page —
+            // that switch is the user saying stop, and walking back in does not undo
+            // it. See `onDisappear` for the other half.
+            if session.endedAt == nil, wasPausedByLeaving {
+                wasPausedByLeaving = false
+                session.resume()
+                saveChanges()
+            }
             barPark.onParkedVisibilityChange = { barModel.parkedVisible = $0 }
+            // Attempts are here, so rest is here. See `onDisappear` for the other half.
+            barModel.restsHere = true
             sweepStrayBars()
             // A note opened by the new-note button lands typing at its name, the way
             // Notes does — except the name is in the header now, not the first line.
@@ -438,10 +452,24 @@ struct SessionDetailView: View {
             openedAttemptID = attemptID
         }
         .onDisappear {
+            // Off the page, so the clock stops. The session is what you are doing while
+            // you are in here — the wall clock kept running while the phone was in a
+            // bag and the app was showing a dashboard, and a session that reads four
+            // hours because you looked at the calendar after tea is a number that is
+            // not slightly wrong but worse than none.
+            //
+            // Only a pause this put in is lifted on the way back (see `onAppear`): a
+            // session paused by hand stays paused.
+            if session.isRunning {
+                wasPausedByLeaving = true
+                session.pause()
+                saveChanges()
+            }
             barPark.stopSweeping()
             barPark.restore()
             barModel.isEditing = false
             barModel.isRestLocked = false
+            barModel.restsHere = false
             discardDetachedAttempts()
         }
         // No date in the top bar — it lives in the note itself, above the title.

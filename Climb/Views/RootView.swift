@@ -4,7 +4,7 @@ import SwiftData
 import UIKit
 
 /// What the app opens on. First run walks the slideshow, the quiz and the profile;
-/// the notes list is on the far side of them.
+/// the Today page is on the far side of them.
 struct RootView: View {
     @Environment(\.modelContext) private var modelContext
     @State private var onboarding = Onboarding.shared
@@ -107,10 +107,9 @@ struct RootView: View {
             // bought puts it straight back up. Nothing is deleted by it — what was
             // written is still there on the other side of paying again.
             if store.isPro || !Onboarding.showsPaywall {
-                SessionListView()
-                    // The one place the first run is genuinely over: the list is up and
-                    // the wall is behind them.
-                    .onAppear { OnboardingAnalytics.completed() }
+                // Today, not the list: the first thing the app shows is what today
+                // should be, and the record is behind a mark in the corner of it.
+                TodayView()
             } else {
                 PaywallView(onPurchase: {})
             }

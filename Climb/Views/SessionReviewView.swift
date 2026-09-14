@@ -298,16 +298,10 @@ struct SessionReviewView: View {
     private static let clockSize: CGFloat = 52
     private static let markSize: CGFloat = 33
 
-    /// `1:04:22` past the hour, `4:22` under it — an hour of leading zero on a number
-    /// that spends most of its life under sixty minutes is an hour of noise.
+    /// `1:04:22` past the hour, `4:22` under it. On `TimeInterval` now, because the
+    /// Today page shows the same session's clock beside the way back into it.
     private static func longClock(_ interval: TimeInterval) -> String {
-        let total = max(0, Int(interval.rounded()))
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let seconds = total % 60
-        return hours > 0
-            ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
-            : String(format: "%d:%02d", minutes, seconds)
+        interval.longClockString
     }
 
     // MARK: - The counts
