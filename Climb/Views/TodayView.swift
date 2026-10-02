@@ -40,6 +40,9 @@ struct TodayView: View {
     /// that is the shape `scrollPosition(id:)` binds to: nil is the scroll saying it
     /// is between pages or has not settled, not a week.
     @State private var weeksAgo: Int? = 0
+    /// How wide the month band came out, so the month inside it can be drawn at the
+    /// size it was when three of them shared the row.
+    @State private var bandWidth: CGFloat = 0
     /// The session being pushed to, and whether it lands with the keyboard up.
     ///
     /// The flag travels with the session rather than sitting beside it in its own
@@ -244,17 +247,43 @@ struct TodayView: View {
                 // it is the size of the act, in the one colour the page is allowed.
                 ToolbarItem(placement: .bottomBar) {
                     Button(action: start) {
-                        Text(todaySession == nil ? "Start Session" : "Continue Session")
-                            .font(.system(size: 16, weight: .semibold))
-                            .frame(maxWidth: .infinity)
+                        // Read as End Session is read on the review page — mark, words,
+                        // and the whole thing in one colour — but drawn on the bar's own
+                        // glass rather than on a flat wash of green we paint ourselves.
+                        //
+                        // The glass is the point. A capsule we draw is an object sitting
+                        // on the bar; a bar item is part of the bar, which is what lets
+                        // the system carry it into the next page instead of swapping one
+                        // screen's furniture for another's.
+                        HStack(spacing: 8) {
+                            // Over-sized against the words beside it. A filled triangle
+                            // has no ascenders and no gaps, so one drawn to the type's
+                            // own size comes out visibly smaller than the type reads.
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 17, weight: .semibold))
+                            Text(todaySession == nil ? "Start Session" : "Continue Session")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        // Said outright, because the bar will otherwise squeeze a custom
+                        // item down to its smallest part — which here is the play mark,
+                        // and a green triangle on its own is a button whose words have
+                        // been eaten.
+                        .fixedSize()
                     }
-                    .buttonStyle(.glassProminent)
-                    .tint(Readiness.high)
-                    // The bar sizes its items to their contents and centres the group,
-                    // so the button has to ask for the room itself — otherwise the one
-                    // act on the page comes out the width of the words in it.
-                    .frame(maxWidth: .infinity)
+                    // Plain, so the only glass under it is the bar's own. A glass
+                    // button style draws a second capsule inside the bar's, and two
+                    // nested panes read as a button inside a button — and it is the
+                    // inner one that has to go: the bar's is the pane that actually
+                    // refracts what is behind it, and the one the system can carry into
+                    // the next page.
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Readiness.high)
                 }
+                // Two panes rather than one. Without the spacer the bar pours a single
+                // sheet of glass under both items and the search reads as the right-hand
+                // end of the button; split, the act is one object and the way to look
+                // things up is another, which is what they are.
+                ToolbarSpacer(.flexible, placement: .bottomBar)
                 // Search shrinks to a circle beside it and opens back into a field on a
                 // press — the system's own minimized behaviour. A page with one act on
                 // it should not spend its whole bottom row on the thing you do second.
@@ -299,118 +328,153 @@ struct TodayView: View {
         }
     }
 
-    /// One screen, and it does not move.
+    /// One week a screen, and the weeks stack.
     ///
-    /// A dashboard that scrolls is a dashboard with something below the fold, which is
-    /// a thing you have to remember to go and look at — and the whole claim of this
-    /// page is that it is everything about today at once. So it fits or it is cut.
+    /// It was one fixed screen that did not move, on the argument that a dashboard with
+    /// something below the fold is a thing you have to remember to go and look at. That
+    /// holds for a page about today. This page is about the week, and a week has a week
+    /// before it — so the fold is not hiding anything, it *is* the previous week, and
+    /// the gesture that reaches it is the same one that reads the page.
+    ///
+    /// Paged, so a flick lands on a week and never between two. The week you are in is
+    /// at the top and the older ones run down, which is the direction everything else
+    /// in the app already puts time in.
     private var page: some View {
         VStack(alignment: .leading, spacing: 0) {
-            block
-            week
-            readiness
-            Spacer(minLength: 0)
+            // Fixed, both of them. The name and the month are not *about* the week you
+            // have scrolled to — they are the frame you are reading it in, and a frame
+            // that slides away with its contents is not a frame. So the run stands
+            // still and the two things that can answer to a different week answer to
+            // it in place: the word changes, and the lit row walks up the month.
+            heading
+            monthBand(shownWeek)
+                .padding(.top, 6)
+                .padding(.bottom, 4)
+
+            weeks
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.black)
     }
 
-    /// The months, and the door to the list.
-    ///
-    /// It runs across the top because it is not part of today — it is what today is
-    /// being added to, and a block you read *before* the day's number is a block that
-    /// frames it. Below the readings it was a footnote to them; above, it is the
-    /// context they are made in.
-    ///
-    /// One line over the squares carries both things that need saying about them: what
-    /// their colour means on the left, and where pressing them goes on the right. It is
-    /// the same line the week's key sits on over its bars, which makes the two charts
-    /// read the same way — key above, chart below — and it does the job the caption
-    /// underneath used to do without adding a row.
-    ///
-    /// No rule under it any more. The seam was there to stop the band running into the
-    /// readings below; the space does that on its own, and a hairline across a page
-    /// this quiet is the loudest thing on it.
-    ///
-    /// A tap gesture rather than a button around it. The months page sideways, so the
-    /// band already owns a drag; a `Button` wrapping a scroll view never sees the touch
-    /// at all, while a tap alongside the pan is two different recognisers and both
-    /// work — swipe for the quarter before this one, press for the list.
-    @ViewBuilder
-    private var block: some View {
-        if let cadence {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline) {
-                    LegendKey(Readiness.high, "Readiness")
-                    Spacer(minLength: 12)
-                    HStack(spacing: 3) {
-                        Text(sessions.count == 1 ? "1 session" : "\(sessions.count) sessions")
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                    }
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.dim)
-                }
-                CadenceCalendar(cadence: cadence)
-            }
-            .padding(.horizontal, Self.pageMargin)
-            .padding(.top, 8)
-            // The gaps between the squares take the tap along with the squares.
-            .contentShape(.rect)
-            .onTapGesture { showingSessions = true }
-        }
+    /// Which week the page is reading, as an offset. Nil is the scroll between two
+    /// pages or not yet settled, which is the week it last landed on as far as
+    /// everything drawn off it is concerned.
+    private var shownOffset: Int { weeksAgo ?? 0 }
+
+    private var shownWeek: Date {
+        calendar.date(byAdding: .weekOfYear, value: -shownOffset, to: Date()) ?? Date()
     }
 
-    /// What you turned up with, said in three lines.
+    /// The page's title, and the only thing on the screen that says which week it is.
     ///
-    /// Not the check-in card. That card is a page's worth of screen — a ninety-six
-    /// point number with the five answers underneath — and it earns it on the check-in
-    /// tab, where it is the only thing there is. Dropped into a dashboard it stopped
-    /// being a reading and became the whole page, with the week squeezed above it.
+    /// It swaps rather than slides. A word that travelled with the scroll would be the
+    /// page moving, which is exactly what the fixed frame is for — this is one word
+    /// being replaced by another in the place the first one was, pushed up because the
+    /// weeks behind you are further up the run.
+    private var heading: some View {
+        ZStack(alignment: .leading) {
+            Text(weekName(shownOffset))
+                .font(.title2.weight(.bold))
+                .foregroundStyle(Color.paper)
+                .id(shownOffset)
+                .transition(.push(from: .bottom).combined(with: .opacity))
+        }
+        .animation(.snappy(duration: 0.24), value: shownOffset)
+        // The push arrives from outside the row, so the row has to end somewhere.
+        .clipped()
+        .padding(.horizontal, Self.pageMargin)
+        .padding(.top, 4)
+    }
+
+    /// One week a screen, and the weeks stack.
     ///
-    /// So this is the same reading at the size the page can afford, and built to the
-    /// same shape as the week above it: a figure, then one line under it saying what
-    /// the figure means. The two blocks read as two answers to the same question at two
-    /// frames, which is what they are. This one keeps a heading because it is the only
-    /// block whose number needs naming — a bolt of readiness is not self-evident the
-    /// way "128 attempts" is — and the date rides opposite it.
+    /// It was one fixed screen that did not move, on the argument that a dashboard with
+    /// something below the fold is a thing you have to remember to go and look at. That
+    /// holds for a page about today. This page is about the week, and a week has a week
+    /// before it — so the fold is not hiding anything, it *is* the previous week, and
+    /// the gesture that reaches it is the same one that reads the page.
     ///
-    /// The score is drawn in `CheckIn.Band`'s own tint, which it shares with the button
-    /// under it; the week's total, being a record rather than something to act on, is
-    /// left in paper.
+    /// Paged, so a flick lands on a week and never between two. The week you are in is
+    /// at the top and the older ones run down, which is the direction everything else
+    /// in the app already puts time in.
+    private var weeks: some View {
+        ScrollView(.vertical) {
+            LazyVStack(spacing: 0) {
+                ForEach(0...oldestWeek, id: \.self) { offset in
+                    weekPage(offset)
+                        // A week is the screen, bar included. The container the scroll
+                        // measures itself by stops at the bottom bar; the scroll's own
+                        // bounds do not, because the bar is glass with the page running
+                        // under it — so a week sized to the container ends a bar's
+                        // height short and the next week's day letters show through it.
+                        .containerRelativeFrame(.vertical) { height, _ in height + Self.barReach }
+                }
+            }
+            .scrollTargetLayout()
+        }
+        // Aligned to the weeks themselves rather than paged by the container's height.
+        // The two are the same thing only while a page is exactly a container tall, and
+        // this one is deliberately taller — paged, every flick moved by a container and
+        // landed on something a bar's height further down than the last, which is a page
+        // that walks off the bottom of the screen as you read back through the weeks.
+        .scrollTargetBehavior(.viewAligned)
+        .scrollPosition(id: $weeksAgo)
+        .scrollIndicators(.hidden)
+        // The click fires on the week landing rather than on the touch, which is the
+        // moment the numbers actually change.
+        .onChange(of: weeksAgo) { _, _ in Haptics.selection() }
+    }
+
+    /// The month the week falls in, and how you have been in it.
     ///
-    /// Nothing here is pressable. It was — a tap put the five questions back up — and
-    /// that is the right behaviour on the check-in tab, where the card is a filled-in
-    /// form and a tap on a form means edit it. Here it is a reading on a dashboard, and
-    /// a dashboard whose figures open forms is a dashboard you cannot rest a thumb on.
-    /// The questions belong to a session, and the way into one is the button below.
-    private var readiness: some View {
-        let answers = CheckIn.migrating(todaySession?.checkIn ?? [])
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Today")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(Color.paper)
-                Spacer(minLength: 12)
-                Text(Date().formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+    /// Half a year of squares was the picture before this, and it said the one thing
+    /// you already know: you have been climbing. A month is the frame a week sits
+    /// inside, so it can say where this week falls — the rest of the month goes dim
+    /// around it — and it is short enough to carry a reading of its own beside it.
+    ///
+    /// The reading is recovery, averaged across every check-in of the month, in the
+    /// band's own colour. A single day's score is the check-in's job and it is on the
+    /// session page where the session is; a month of them is a different claim, and it
+    /// is the only one this page is in a position to make.
+    ///
+    /// A tap gesture rather than a button. The block sits inside a paging scroll that
+    /// already owns a drag, and a `Button` wrapping one never sees the touch at all.
+    private func monthBand(_ shown: Date) -> some View {
+        // The month the week is drawn in, not the month its own date falls in — a week
+        // across a boundary belongs to whichever month most of it is in, and the name
+        // and the average have to agree with the squares about which one that is.
+        let drawn = CadenceMonth.month(of: shown)
+        let month = Recovery.measure(sessions, in: drawn, calendar: calendar)
+        return HStack(alignment: .top, spacing: 20) {
+            if let cadence {
+                CadenceMonth(cadence: cadence, week: shown)
+                    // The size one month came out at when three of them shared the row,
+                    // and it is kept deliberately: a square you can read the shape of a
+                    // month in is the one this chart has always been drawn at. A month
+                    // given the whole width is the same information at twice the size,
+                    // which makes it the loudest thing on a page it is only the frame of.
+                    .frame(width: Self.monthWidth(in: bandWidth))
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(drawn.formatted(.dateTime.month(.wide)))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color.dim)
+                Text(month.average.map(String.init) ?? "—")
+                    .font(.system(size: 34, weight: .bold))
+                    .foregroundStyle(month.tint)
+                    .padding(.top, 2)
+                Text("Avg Recovery")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.dim)
             }
-            .padding(.horizontal, Self.pageMargin)
-            .padding(.bottom, 8)
-            card {
-                reading(verdict: CheckIn.verdict(for: answers), score: CheckIn.readiness(answers))
-            }
-            .padding(.horizontal, Self.pageMargin)
-            // The whole card is the link, not just the words in its corner. Everything
-            // on it — the score, the verdict, the sentence under it — is about the
-            // session you are about to be in, so the card is the thing you press and
-            // the corner only says what pressing it does. The two metric cards above
-            // are not touchable, which is what keeps this one legible as an action.
-            .contentShape(.rect)
-            .onTapGesture(perform: start)
+            Spacer(minLength: 0)
         }
-        .padding(.top, 26)
+        .padding(.horizontal, Self.pageMargin)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { bandWidth = $0 }
+        // The gaps between the squares take the tap along with the squares.
+        .contentShape(.rect)
+        .onTapGesture { showingSessions = true }
     }
 
     /// What a heading's figures sit on.
@@ -450,100 +514,6 @@ struct TodayView: View {
     }
 
     @ViewBuilder
-    private func reading(verdict: CheckIn.Verdict?, score: Int?) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // The figure alone, with no unit written beside it. The week's total needs
-            // "Attempts" because a bare 56 could be anything; this one cannot — it is
-            // under a heading that says Today, it is drawn in a colour no other number
-            // on the page is allowed, and the two lines below it say what it came to
-            // and what to do about it.
-            //
-            // And only when there is one. An unanswered card used to draw a dash here,
-            // at the figure's own forty points, and it was the whole of what made this
-            // card look badly padded: the trim above the number is measured to the top
-            // of a digit, and an em dash sits half a cap-height lower — so the card
-            // opened with forty points of nothing over a stroke two points tall.
-            //
-            // A dash is also the wrong thing to say. It reads as a score of nothing,
-            // where the truth is that no score was taken, and the two lines underneath
-            // already say so in words.
-            //
-            // The way in sits opposite it, on the card's top line. It was a green
-            // capsule under the card and it is a link on it now: the capsule was a
-            // button on a page of readings, which made starting a session look like the
-            // page's conclusion rather than the thing the card is about. Top right is
-            // where the metric cards put their own second thing, so the three cards
-            // read the same way across.
-            HStack(alignment: .top) {
-                if let score {
-                    Text("\(score)")
-                        .font(.system(size: 40, weight: .bold))
-                        .foregroundStyle(verdict?.band.tint ?? Color.paper)
-                        .padding(.top, -TodayView.figureTrim)
-                }
-                Spacer(minLength: 12)
-            }
-            // The verdict on its own line rather than tucked in beside the number. It
-            // is not a label on the score — it is the score's conclusion, the two or
-            // three words the whole reading exists to produce — and beside a 40-point
-            // figure it read as a caption on it. Under it, with the sentence that
-            // follows from it directly below, the block says the number, then what it
-            // means, then what to do.
-            Text(verdict?.headline ?? "Check in")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.paper)
-                .padding(.top, score == nil ? 12 : 4)
-            Text(verdict?.advice ?? "Five questions, ten seconds — what this session should be.")
-                .font(.subheadline)
-                .foregroundStyle(Color.dim)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
-        }
-    }
-
-    /// The week the day is landing in: what it has come to, and the shape of it.
-    ///
-    /// The heading is back, and on a line of its own rather than sharing one. It came
-    /// off on the argument that every part of the block already says week; what that
-    /// missed is that the block now sits between two others that are not weeks — half a
-    /// year of months above it and one day below it — and the frame each one covers is
-    /// the whole point of the page. Without the word, the run reads as three unlabelled
-    /// numbers. With it, it reads as three frames closing in.
-    ///
-    /// Set exactly as `Today` is, because they are the same kind of thing: the two
-    /// readings the page is made of, named the same way so the eye takes them as a pair.
-    ///
-    /// The key rides the heading line, opposite the week's name — the same line the
-    /// months' key and their session count sit on above. Over the bars it was a third
-    /// row of furniture in a block that is four rows deep; up here it costs nothing,
-    /// and every band on the page now opens with a label on the left and something
-    /// small on the right.
-    private var week: some View {
-        // The same paged scroll the months above it use, and for the same reason: the
-        // week moves under the finger and lands on a week, never between two. The
-        // gesture it replaces read the drag only on the end — a flick that decided
-        // which way and then animated a swap — so nothing on screen answered the hand
-        // until it let go. Two blocks on one page cannot take a swipe differently.
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
-                // Oldest at the left, the week you are in at the right, so dragging
-                // right pulls the weeks behind into view — the direction the strip of
-                // seven days already implies.
-                ForEach(Array((0...oldestWeek).reversed()), id: \.self) { offset in
-                    weekPage(offset)
-                        .containerRelativeFrame(.horizontal)
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.paging)
-        .scrollPosition(id: $weeksAgo)
-        .scrollIndicators(.hidden)
-        // The click the old flick had. It fires on the week landing rather than on the
-        // touch, which is the moment the numbers actually change.
-        .onChange(of: weeksAgo) { _, _ in Haptics.selection() }
-        .padding(.top, 22)
-    }
 
     /// One week: its name, and the two cards that read it.
     ///
@@ -559,16 +529,11 @@ struct TodayView: View {
         let volume = WeekVolume.measure(sessions, calendar: calendar, weeksAgo: offset)
         let effort = WeekEffort.measure(sessions, calendar: calendar, weeksAgo: offset)
         return VStack(alignment: .leading, spacing: 10) {
-            Text(weekName(offset))
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(Color.paper)
-                .padding(.horizontal, Self.pageMargin)
-                .padding(.bottom, -2)
-
             // Which days, before how much. The cards below count; this says what a week
             // is — these seven, that one is today.
             WeekDays(days: days)
                 .padding(.horizontal, Self.pageMargin)
+                .padding(.top, 4)
                 .padding(.bottom, 2)
 
             metric(title: "Total Volume",
@@ -602,7 +567,10 @@ struct TodayView: View {
                    colour: Exertion.hard) { day in
                 day.effort.map { Double($0.rawValue + 1) / Double(Effort.allCases.count) }
             }
+
+            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// One figure, Apple Health's way round: what it is on the top line with how it
@@ -717,6 +685,20 @@ struct TodayView: View {
     /// lines up with the one piece of chrome it cannot move, or a page that does not.
     /// Everything on it moved out to meet the field.
     private static let pageMargin: CGFloat = 28
+
+    /// The bottom bar's own reach: its 48pt capsule, the 28 it floats above the screen
+    /// edge, and the home indicator's band under that. The same measurements the timer
+    /// capsule is placed by — see `BottomBarModel`.
+    private static let barReach: CGFloat = 92
+
+    /// One month at the width the three-month band drew it: the row split three ways
+    /// with the band's own 14 between. Taken from `CadenceCalendar`, which is where the
+    /// size came from, so the two never drift.
+    private static func monthWidth(in band: CGFloat) -> CGFloat {
+        let content = max(0, band - pageMargin * 2)
+        guard content > 0 else { return 106 }
+        return (content - 14 * 2) / 3
+    }
 
     private static let cardPadding: CGFloat = 16
 
@@ -1074,5 +1056,41 @@ struct WeekEffort {
     private static func mean(_ tally: (total: Int, rated: Int)) -> Effort? {
         guard tally.rated > 0 else { return nil }
         return Effort(rawValue: Int((Double(tally.total) / Double(tally.rated)).rounded()))
+    }
+}
+
+/// A month of check-ins, averaged.
+///
+/// One day's readiness is a reading you act on, and it belongs beside the session it
+/// was taken for. A month of them is a different claim — this is what you have been
+/// turning up as — and it is the one the dashboard is in a position to make, since it
+/// is the only place that can see a month at once.
+///
+/// Every check-in in the month counts, not only the ones that became sessions: a
+/// reading taken on a day you decided to rest is still a reading, and dropping it would
+/// average only the days you felt well enough to climb.
+struct Recovery {
+    /// The mean score, or nothing where the month has no complete check-in in it.
+    let average: Int?
+
+    /// Drawn in the band its average falls in, which is the same ramp the score itself
+    /// is drawn in everywhere else. Nothing to say draws dim rather than in a colour —
+    /// an absent month in green would be the page's brightest lie.
+    var tint: Color {
+        guard let average else { return Color.paper.opacity(0.25) }
+        return CheckIn.band(for: average).tint
+    }
+
+    static func measure(_ sessions: [ClimbSession],
+                        in month: Date,
+                        calendar: Calendar) -> Recovery {
+        guard let span = calendar.dateInterval(of: .month, for: month) else {
+            return Recovery(average: nil)
+        }
+        let scores = sessions
+            .filter { span.contains($0.createdAt) }
+            .compactMap { CheckIn.readiness(CheckIn.migrating($0.checkIn)) }
+        guard !scores.isEmpty else { return Recovery(average: nil) }
+        return Recovery(average: Int((Double(scores.reduce(0, +)) / Double(scores.count)).rounded()))
     }
 }

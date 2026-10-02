@@ -388,3 +388,100 @@ struct CadenceCalendar: View {
         .aspectRatio(Self.across / Self.down, contentMode: .fit)
     }
 }
+
+/// One month of squares, with one week of it lit.
+///
+/// The three-month band it replaces was the page's widest claim and its least useful:
+/// half a year of squares says you have been climbing, which you know. A month is the
+/// frame a week sits inside, so it can do the one thing the band could not — say
+/// *where* the week you are reading falls, by leaving the rest of the month dim.
+///
+/// Days outside the shown week are drawn at a fraction of their own colour rather than
+/// in grey. The month keeps its shape — you can still see the rhythm — and the week
+/// steps out of it without anything being added to the picture.
+struct CadenceMonth: View {
+    let cadence: Cadence
+    /// Any day inside the month to draw. The week to light is taken off it too.
+    let week: Date
+
+    private static let gap: CGFloat = 0.30
+    private static let across = 7 + 6 * gap
+    /// Six rows whatever the month needs, so the block is the same height in February
+    /// as in a month that runs over.
+    private static let rows = 6
+    private static let down = CGFloat(rows) + CGFloat(rows - 1) * gap
+    /// What a day outside the shown week keeps of its colour.
+    private static let aside: CGFloat = 0.22
+
+    /// Sunday first, matching every other calendar picture in the app.
+    private var calendar: Calendar {
+        var calendar = Calendar.current
+        calendar.firstWeekday = 1
+        return calendar
+    }
+
+    /// The week to light, taken off the grid's own calendar rather than off the
+    /// Monday-to-Sunday training week the page counts by.
+    ///
+    /// They are not the same seven days, and the drawing has to win. A Monday week laid
+    /// over a Sunday grid straddles two rows — six days lit at the end of one and one at
+    /// the start of the next — which does not read as a week at all, it reads as a bug.
+    /// What the highlight is for is saying *where in the month you are*, and in a picture
+    /// made of rows the answer to that is a row.
+    private var lit: DateInterval? {
+        calendar.dateInterval(of: .weekOfYear, for: week)
+    }
+
+    /// The first of the month to draw.
+    private var month: Date { Self.month(of: week) }
+
+    /// Which month a week belongs to, when it falls across two of them.
+    ///
+    /// The week's own date is not the answer. Reading the week of the 31st would draw
+    /// August and light two squares in its bottom corner, with the other five days of
+    /// that week in a month the picture does not show — which looks exactly like the
+    /// highlight being broken. Taken from the middle of the row instead, a week lands in
+    /// the month most of it is in, so the run that is lit is the longest one there can be.
+    static func month(of week: Date) -> Date {
+        var grid = Calendar.current
+        grid.firstWeekday = 1
+        let row = grid.dateInterval(of: .weekOfYear, for: week)
+        let middle = row.map { $0.start.addingTimeInterval($0.duration / 2) } ?? week
+        return grid.dateInterval(of: .month, for: middle)?.start ?? middle
+    }
+
+    var body: some View {
+        let calendar = calendar
+        let month = month
+        let lit = lit
+        let leading = calendar.component(.weekday, from: month) - calendar.firstWeekday
+        let offset = (leading + 7) % 7
+        let count = calendar.range(of: .day, in: .month, for: month)?.count ?? 30
+
+        return Canvas { context, size in
+            let cell = size.width / Self.across
+            let step = cell * (1 + Self.gap)
+            let radius = cell * 0.28
+
+            for index in 0..<count {
+                guard let date = calendar.date(byAdding: .day, value: index, to: month) else { continue }
+                let slot = offset + index
+                let rect = CGRect(x: CGFloat(slot % 7) * step,
+                                  y: CGFloat(slot / 7) * step,
+                                  width: cell, height: cell)
+                let state = cadence.day(on: date, calendar: calendar)
+                let colour = state.map(CadenceGrid.fill(for:)) ?? CadenceGrid.ground
+                // Half-open by hand. `DateInterval.contains` takes both ends, and a
+                // week's end is the next week's start — so asking it lit eight days,
+                // the seventh and then the following Sunday sitting alone on the row
+                // below.
+                let inWeek = lit.map { date >= $0.start && date < $0.end } ?? false
+                context.fill(Path(roundedRect: rect, cornerRadius: radius),
+                             with: .color(inWeek ? colour : colour.opacity(Self.aside)))
+            }
+        }
+        .aspectRatio(Self.across / Self.down, contentMode: .fit)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(month.formatted(.dateTime.month(.wide)))
+    }
+}
