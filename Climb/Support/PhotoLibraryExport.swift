@@ -1,24 +1,24 @@
 import Photos
 
-/// Copies finished recordings out to the camera roll.
+/// Copies an attempt's video out to the camera roll, when asked from its menu.
 ///
-/// Attempts live in the app's own storage — this is the second copy, so a video shot
-/// here shows up in Photos like anything else filmed on the phone. Add-only access is
+/// Attempts live only in the app's own storage; nothing is copied to Photos on its
+/// own any more, so a session no longer costs its footage twice. Add-only access is
 /// all it asks for: nothing here ever reads the library back.
 enum PhotoLibraryExport {
-    /// Saves a copy of `url` to Photos, if the user allows it. Quietly does nothing
-    /// when access is refused — a missing camera-roll copy is never worth interrupting
-    /// the flow between an attempt and its review.
-    static func save(videoAt url: URL) async {
-        guard await requestAddAccess() else { return }
-        try? await PHPhotoLibrary.shared().performChanges {
+    /// Saves a copy of `url` to Photos. False when access was refused or the save
+    /// failed, so the menu that asked can say so.
+    @discardableResult
+    static func save(videoAt url: URL) async -> Bool {
+        guard await requestAddAccess() else { return false }
+        return (try? await PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCreationRequest.forAsset()
             let options = PHAssetResourceCreationOptions()
             // The app keeps its own copy in Application Support, so Photos takes a copy
             // rather than moving the file out from under the attempt.
             options.shouldMoveFile = false
             request.addResource(with: .video, fileURL: url, options: options)
-        }
+        }) != nil
     }
 
     private static func requestAddAccess() async -> Bool {

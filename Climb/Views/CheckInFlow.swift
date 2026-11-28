@@ -34,10 +34,6 @@ struct CheckInFlow: View {
     /// What is already stored, so reopening this to change one answer starts from what
     /// was said rather than from nothing.
     @State private var answers: [Int]
-    /// Whether this question's rows have come in yet. Taken down and put straight back
-    /// up on every question, so the rows that were already on screen for the last one
-    /// still arrive for this one rather than sitting there through the change.
-    @State private var revealed = false
     /// Which question is on screen, or `CheckIn.fields.count` for the score.
     @State private var index: Int
 
@@ -46,8 +42,8 @@ struct CheckInFlow: View {
     /// The quiz's own entrance, to the number: a row comes in from 88% and clear, one
     /// after another down the list. The check-in is the same screen asked again later,
     /// so it moves the same way.
-    private static let rowEntrance = Animation.spring(response: 0.48, dampingFraction: 0.78)
-    private static let rowStagger = 0.075
+    static let rowEntrance = Animation.spring(response: 0.48, dampingFraction: 0.78)
+    static let rowStagger = 0.075
 
     /// The column the summary's symbols sit in, kept in step with the text size the
     /// rows are set at.
@@ -94,34 +90,33 @@ struct CheckInFlow: View {
         .background(Color.black)
         .safeAreaInset(edge: .bottom) { footer }
         .animation(.easeInOut(duration: 0.2), value: index)
-        .onAppear {
-            picked.prepare()
-            reveal()
-        }
-        .onChange(of: index) { _, _ in reveal() }
+        .onAppear { picked.prepare() }
     }
 
     // MARK: - Questions
 
     private func questionScreen(_ field: CheckIn.Field) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let question = index
+        return VStack(alignment: .leading, spacing: 0) {
             prompt()
                 .padding(.top, 48)
                 .padding(.bottom, 28)
 
             VStack(spacing: 12) {
                 ForEach(Array(field.options.enumerated()), id: \.offset) { option, title in
-                    Button { answer(option) } label: { row(title, chosen: answers[index] == option) }
+                    Button { answer(option, to: question) } label: {
+                        row(title, chosen: answers[safe: question] == option)
+                    }
                         .buttonStyle(.plain)
-                        .scaleEffect(revealed ? 1 : 0.88)
-                        .opacity(revealed ? 1 : 0)
-                        // Only the arrival is animated: going out is instant, so a new
-                        // question starts from nothing instead of shrinking the old one
-                        // away first.
-                        .animation(revealed ? Self.rowEntrance.delay(Double(option) * Self.rowStagger) : nil,
-                                   value: revealed)
+                        // Each row runs its own entrance from the moment it appears, so
+                        // the order is always top to bottom however fast you tap.
+                        .modifier(RowEntrance(order: option))
                 }
             }
+            // Fresh rows for every question, so a fast tap can't carry the last
+            // question's tapped row — mid-entrance, still pressed — into this one.
+            .id(index)
+            .transition(.identity)
             // The rows sit in the middle of whatever the question and the footer leave
             // them, which is also where the thumb is — lifted, because the middle of
             // the leftovers is not the middle of the screen. The question pushes the
@@ -167,17 +162,16 @@ struct CheckInFlow: View {
             .contentShape(.rect)
     }
 
-    /// Takes the rows off the screen and puts them back on the next pass.
-    private func reveal() {
-        revealed = false
-        DispatchQueue.main.async { revealed = true }
-    }
-
     /// Answering moves on by itself. There is one answer to a question here and no
     /// reason to confirm it — a tap and then a tap on an arrow is the same decision
     /// charged twice, and the back arrow is what a mis-tap is for.
-    private func answer(_ option: Int) {
-        answers[index] = option
+    ///
+    /// A tap only counts for the question on screen. Tapped fast, the rows on their way
+    /// out still take touches — the last question's rows could answer a sixth question
+    /// that doesn't exist, which was the crash.
+    private func answer(_ option: Int, to question: Int) {
+        guard question == index, answers.indices.contains(question) else { return }
+        answers[question] = option
         picked.selectionChanged()
         withAnimation(.easeInOut(duration: 0.2)) { index += 1 }
     }
@@ -224,7 +218,7 @@ struct CheckInFlow: View {
     private var answerSummary: some View {
         VStack(spacing: 10) {
             ForEach(Array(CheckIn.fields.enumerated()), id: \.offset) { field, question in
-                if question.options.indices.contains(answers[field]) {
+                if let answer = answers[safe: field], question.options.indices.contains(answer) {
                     HStack(spacing: 10) {
                         // A square box each, at one point size: symbols are drawn to
                         // wildly different widths, and left to themselves they sit at
@@ -234,7 +228,7 @@ struct CheckInFlow: View {
                             .frame(width: iconColumn, height: iconColumn)
                         Text(question.title)
                         Spacer(minLength: 12)
-                        Text(question.options[answers[field]])
+                        Text(question.options[answer])
                             .foregroundStyle(Color.dim)
                     }
                     .font(.subheadline)
@@ -409,4 +403,24 @@ extension CheckIn.Band {
     }
 
     var uiTint: UIColor { UIColor(tint) }
+}
+
+/// One answer row's arrival: from 88% and clear, a beat after the row above it. Owned
+/// by the row rather than switched for all five at once — a shared switch flipped
+/// mid-entrance by a fast tap left some rows done, some halfway and some never moving.
+/// The rows are rebuilt for each question, so every question runs this afresh.
+private struct RowEntrance: ViewModifier {
+    let order: Int
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(shown ? 1 : 0.88)
+            .opacity(shown ? 1 : 0)
+            .onAppear {
+                withAnimation(CheckInFlow.rowEntrance.delay(Double(order) * CheckInFlow.rowStagger)) {
+                    shown = true
+                }
+            }
+    }
 }

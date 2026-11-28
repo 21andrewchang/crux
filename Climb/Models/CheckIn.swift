@@ -91,7 +91,7 @@ enum CheckIn {
               prompt: "How stressed are you?",
               options: ["None", "Low", "Medium", "High", "Severe"],
               quality: [1.00, 0.75, 0.50, 0.25, 0]),
-        Field(title: "Soreness",
+        Field(title: "Sore",
               icon: "flame.fill",
               prompt: "How sore are you?",
               options: ["None", "Low", "Medium", "High", "Severe"],

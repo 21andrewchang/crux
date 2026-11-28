@@ -36,10 +36,9 @@ struct ClimbApp: App {
         #endif
         PostHogSDK.shared.setup(config)
 
-        // Recordings made before the app started excluding them are still sitting in
-        // the backup. Sweeping once per launch, off the main thread, catches them
-        // without holding up the first frame.
-        Task.detached(priority: .utility) { VideoStore.excludeExistingVideosFromBackup() }
+        // Older builds kept recordings out of the backup; they are the only copy now.
+        // Swept off the main thread so it never holds up the first frame.
+        Task.detached(priority: .utility) { VideoStore.includeVideosInBackup() }
 
         // Shaking the phone is not an undo gesture here — the note carries its own
         // undo button, and a bag-jostle should never eat what was just typed.

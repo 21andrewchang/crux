@@ -24,12 +24,23 @@ struct AttemptPlayerView<Footer: View>: View {
     /// first frame to its last. The line is a link to a moment in the video, so what
     /// it opens is that moment running — not the note about it, waiting to be edited.
     var startAt: TimeInterval? = nil
+    /// Bumped from outside (a double tap on the feed's video) to drop a bookmark.
+    var bookmarkRequest = 0
     var autoplays = false
+    /// False while this page sits off screen in the feed: it holds still, and starts
+    /// playing once it is the one being looked at.
+    var isActive = true
+    /// The feed's player for this attempt, when the video is drawn by the feed's page
+    /// underneath and this view is only the controls over it.
+    var sharedPlayer: AVPlayer? = nil
+    /// False in the feed: the page below draws the video, and this is the fixed HUD.
+    var showsVideo = true
     var controller: AttemptPlayerController? = nil
     /// Extra controls under the playbar row — the review screen's Finish button.
     @ViewBuilder var footer: Footer
 
-    @State private var player = AVPlayer()
+    @State private var ownPlayer = AVPlayer()
+    private var player: AVPlayer { sharedPlayer ?? ownPlayer }
     @State private var isPlaying = false
     @State private var currentTime: TimeInterval = 0
     /// Set while either scrubber is being worked — a drag on the bar, or the strip
@@ -71,6 +82,22 @@ struct AttemptPlayerView<Footer: View>: View {
 
     var body: some View {
         ZStack {
+            // A double tap on the feed's video, passed in from outside.
+            Color.clear
+                .allowsHitTesting(false)
+                .onChange(of: bookmarkRequest) { _, _ in
+                    if !isEditingNotes { startNote() }
+                }
+            if !showsVideo {
+                // The feed scrolls under here. Only while typing does a tap stop
+                // here, to put the keyboard away; otherwise it falls through.
+                Color.clear
+                    .contentShape(.rect)
+                    .ignoresSafeArea()
+                    .onTapGesture { notesFocused = false }
+                    .allowsHitTesting(notesFocused)
+            }
+            if showsVideo {
             Color.black.ignoresSafeArea()
             // Fills the whole modal, bars floating over it. A tap on the video puts
             // the keyboard away; a swipe is left alone on purpose — a SwiftUI drag
@@ -81,6 +108,8 @@ struct AttemptPlayerView<Footer: View>: View {
                 // Two steps out of a note, because they are two different things:
                 // the keyboard goes first, leaving the note open over a video you
                 // can finally see, and the next tap lets the clip go.
+                // Two taps drop a bookmark at the frame on screen.
+                .onTapGesture(count: 2) { if !isEditingNotes { startNote() } }
                 .onTapGesture(perform: stepOutOfNote)
                 // While typing, a swipe on the video belongs to the keyboard, not
                 // the sheet: claiming the pan here is what parks the sheet, and the
@@ -91,6 +120,7 @@ struct AttemptPlayerView<Footer: View>: View {
                         .onChanged { _ in notesFocused = false },
                     including: notesFocused ? .all : .subviews
                 )
+            }
         }
         // A scrub is a horizontal drag with a bit of wobble in it, and the sheet
         // reads the wobble as a dismiss and takes the whole modal with it.
@@ -135,6 +165,9 @@ struct AttemptPlayerView<Footer: View>: View {
         // change that normally commits; this is the backstop.
         .onDisappear { commitDraft() }
         .task { await loadVideo() }
+        .onChange(of: isActive) { _, active in
+            if active { player.play() } else { player.pause() }
+        }
     }
 
     /// Everything under the video: the playbar, and the row of buttons beside the
@@ -171,8 +204,15 @@ struct AttemptPlayerView<Footer: View>: View {
         guard let videoURL else { return }
         // Replays are silent, always — the video is beta, not a soundtrack.
         player.isMuted = true
-        let item = AVPlayerItem(url: videoURL)
-        player.replaceCurrentItem(with: item)
+        // The feed's page may have loaded this very file already; keep it, and where
+        // it had got to.
+        let item: AVPlayerItem
+        if let loaded = player.currentItem, (loaded.asset as? AVURLAsset)?.url == videoURL {
+            item = loaded
+        } else {
+            item = AVPlayerItem(url: videoURL)
+            player.replaceCurrentItem(with: item)
+        }
         if let startAt {
             // Show the target on the bar right away, and hold the exact seek until
             // the item can actually honour it — a zero-tolerance seek fired while
@@ -190,7 +230,7 @@ struct AttemptPlayerView<Footer: View>: View {
             watchedClipEnd = clipEndOfNote(at: startAt)
             player.play()
         }
-        if autoplays { player.play() }
+        if autoplays && isActive { player.play() }
         let token = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.05, preferredTimescale: 600),
             queue: .main
@@ -252,7 +292,7 @@ struct AttemptPlayerView<Footer: View>: View {
     private var pencilButton: some View {
         let onBookmark = !isEditingNotes && currentNote != nil
         let word: String? = isEditingNotes && !notesFocused ? "Edit" : nil
-        let symbol = notesFocused ? "checkmark" : (onBookmark ? "trash" : "square.and.pencil")
+        let symbol = notesFocused ? "checkmark" : (onBookmark ? "trash" : "bookmark")
 
         return Button {
             if notesFocused {
@@ -273,11 +313,8 @@ struct AttemptPlayerView<Footer: View>: View {
                     .foregroundStyle(.white)
                     .opacity(word == nil ? 0 : 1)
                 Image(systemName: symbol)
-                    .font(.system(size: symbol == "square.and.pencil" ? 22 : 20, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(symbol == "trash" ? Color.red : Color.white)
-                    // The pencil pokes above the glyph's square, so centring the
-                    // whole glyph leaves the square riding low; centre the square.
-                    .offset(y: symbol == "square.and.pencil" ? -2 : 0)
                     .opacity(word == nil ? 1 : 0)
             }
             .frame(width: 48, height: 48)
@@ -558,7 +595,7 @@ struct AttemptPlayerView<Footer: View>: View {
                     // edges to stay whole.
                     let centre = min(max(min(max(mark.centre / span, 0), 1) * geo.size.width, 5.5),
                                      geo.size.width - 5.5)
-                    Image(systemName: "text.bubble.fill")
+                    Image(systemName: "bookmark.fill")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(Color(.systemYellow))
                         .shadow(color: .black.opacity(0.45), radius: 3, y: 1)
@@ -741,6 +778,7 @@ struct AttemptPlayerView<Footer: View>: View {
 struct AttemptTopBar<Trailing: View>: View {
     let title: String
     var subtitle: String? = nil
+    var closeIcon = "xmark"
     var onClose: () -> Void
     /// What sits opposite the ✕. Sized to the same disc so the row stays balanced
     /// whether or not there's anything in it.
@@ -752,7 +790,7 @@ struct AttemptTopBar<Trailing: View>: View {
         GlassEffectContainer(spacing: 12) {
             HStack {
                 Button(action: onClose) {
-                    Image(systemName: "xmark")
+                    Image(systemName: closeIcon)
                         .font(.system(size: 17, weight: .bold))
                         .frame(width: controlHeight, height: controlHeight)
                         .glassEffect(.regular, in: .circle)
@@ -762,18 +800,21 @@ struct AttemptTopBar<Trailing: View>: View {
 
                 Spacer()
 
-                VStack(spacing: 1) {
-                    Text(title)
-                        .font(.system(size: 17, weight: .semibold))
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
+                // No capsule at all when there's nothing to say.
+                if !title.isEmpty {
+                    VStack(spacing: 1) {
+                        Text(title)
+                            .font(.system(size: 17, weight: .semibold))
+                        if let subtitle {
+                            Text(subtitle)
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                        }
                     }
+                    .padding(.horizontal, 20)
+                    .frame(height: controlHeight)
+                    .glassEffect(.regular, in: .capsule)
                 }
-                .padding(.horizontal, 20)
-                .frame(height: controlHeight)
-                .glassEffect(.regular, in: .capsule)
 
                 Spacer()
 

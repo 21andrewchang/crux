@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 
 /// The two ways to take an attempt back. Both screens the player appears on offer
@@ -28,7 +29,18 @@ struct AttemptDetailView: View {
     var focus: String = ""
     /// Set when a timestamp in the note was tapped: the player opens parked there.
     var startAt: TimeInterval? = nil
+    /// Bumped from outside (a double tap on the feed's video) to drop a bookmark.
+    var bookmarkRequest = 0
     var autoplays = false
+    var isActive = true
+    /// Set by the feed: the page underneath draws the video, this is the HUD over it.
+    var sharedPlayer: AVPlayer? = nil
+    var showsVideo = true
+    /// The top-left button's glyph: ✕ for a sheet, a back chevron when pushed.
+    var closeIcon = "xmark"
+    /// Pushed in the feed: the system bar carries back and the menu, so the back
+    /// swipe is the system's own.
+    var usesNavigationBar = false
     /// The app's one rest clock, shown here as it is in the note's bar — a go just
     /// recorded starts it, and the page it opens onto is where you sit out the rest.
     var stopwatch: StopwatchModel
@@ -51,19 +63,26 @@ struct AttemptDetailView: View {
             duration: attempt.videoDuration,
             notes: $attempt.notes,
             startAt: startAt,
+            bookmarkRequest: bookmarkRequest,
             autoplays: autoplays,
+            isActive: isActive,
+            sharedPlayer: sharedPlayer,
+            showsVideo: showsVideo,
             controller: controller
         ) {
             controls
         }
         .overlay(alignment: .top) {
             VStack(spacing: 12) {
-                AttemptTopBar(
-                    title: heading ?? "Attempt \(ordinal)",
-                    subtitle: heading != nil ? "Attempt \(ordinal)" : nil,
-                    onClose: leave
-                ) {
-                    if actions != nil { moreMenu }
+                if !usesNavigationBar {
+                    AttemptTopBar(
+                        // v3: no "Attempt N" — just the climb's name when an old go has one.
+                        title: heading ?? "",
+                        closeIcon: closeIcon,
+                        onClose: leave
+                    ) {
+                        if actions != nil { moreMenu }
+                    }
                 }
                 // What you meant to do, over the take of you doing it. The pair is the
                 // whole point: a clip on its own shows what happened, and only the
@@ -73,9 +92,6 @@ struct AttemptDetailView: View {
                 }
             }
         }
-        // The rest capsule sits in the player's footer: 16 in from the trailing edge,
-        // and 8 above the home-indicator strip the footer is inset by.
-        .restPanelHost(stopwatch, bottomInset: screenBottomInset() + 8)
         // Always mounted, so the ground and the card can arrive on their own beats.
         .overlay {
             EffortMenu(
@@ -115,12 +131,7 @@ struct AttemptDetailView: View {
     /// the video.
     private var moreMenu: some View {
         Menu {
-            Button("Retake", systemImage: "arrow.trianglehead.counterclockwise") {
-                isConfirmingRetake = true
-            }
-            Button("Delete", systemImage: "trash", role: .destructive) {
-                isConfirmingDelete = true
-            }
+            menuItems
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 17, weight: .bold))
@@ -131,8 +142,18 @@ struct AttemptDetailView: View {
         .foregroundStyle(.white)
     }
 
-    /// Effort at the leading edge, the rest capsule at the trailing one. The corner
-    /// before this row belongs to the player's own pencil.
+    @ViewBuilder
+    private var menuItems: some View {
+        Button("Save to Photos", systemImage: "square.and.arrow.down") {
+            guard let url = attempt.videoURL else { return }
+            Task { await PhotoLibraryExport.save(videoAt: url) }
+        }
+        Button("Delete", systemImage: "trash", role: .destructive) {
+            isConfirmingDelete = true
+        }
+    }
+
+    /// Effort at the leading edge. v3 keeps rest on the camera, not here.
     private var controls: some View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
@@ -141,12 +162,6 @@ struct AttemptDetailView: View {
                 }
 
                 Spacer(minLength: 0)
-
-                // A live button, same as in the bar: this page IS the rest, so it
-                // is the last place the duration should be un-pickable. The panel it
-                // opens is hosted by this screen (`restPanelHost` below) — the bar's
-                // own copy is under the sheet.
-                TimerCapsule(stopwatch: stopwatch)
             }
         }
     }

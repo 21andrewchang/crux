@@ -44,14 +44,46 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
 
     // MARK: Setup
 
-    func prepare() async {
+    @MainActor private var preview: CameraPreview.PreviewView?
+
+    /// The live feed's view, made once and attached to the session the first time
+    /// it is asked for.
+    @MainActor var previewView: CameraPreview.PreviewView {
+        if let preview { return preview }
+        let view = CameraPreview.PreviewView()
+        view.videoPreviewLayer.videoGravity = .resizeAspectFill
+        view.videoPreviewLayer.session = session
+        preview = view
+        return view
+    }
+
+    /// Set by the first `prepare`, so the camera screen can ask again for a session
+    /// the check-in already warmed up without configuring it twice.
+    @MainActor private var didPrepare = false
+
+    /// Starts the camera ahead of its screen — during the check-in — so it is already
+    /// running when the screen appears. Only when access is already granted: the
+    /// permission prompt belongs over the camera, not over a check-in question.
+    @MainActor func prewarm() async {
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
+        await prepare()
+    }
+
+    @MainActor func prepare() async {
+        guard !didPrepare else { return }
+        didPrepare = true
         let authorized = await requestCameraAccess()
         guard authorized else {
             await MainActor.run { self.status = .denied }
             return
         }
 
-        guard let camera = Self.bestBackCamera() else {
+        // Device discovery takes a beat; on the main thread it was a stutter in
+        // whatever was animating at the time, which was the check-in.
+        let found: AVCaptureDevice? = await withCheckedContinuation { continuation in
+            sessionQueue.async { continuation.resume(returning: Self.bestBackCamera()) }
+        }
+        guard let camera = found else {
             await MainActor.run {
                 self.status = .simulated(reason: "No camera on this device. Recording will be simulated.")
                 // Stand-in stops so the picker still lays out while developing on the Simulator.
@@ -64,6 +96,15 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
 
         let configured = await withCheckedContinuation { continuation in
             sessionQueue.async {
+                // Left to itself the capture session takes the audio session over and
+                // stops whatever music is playing the moment the mic comes on. Owning it
+                // instead, set to mix, keeps the music going under the recording.
+                self.session.automaticallyConfiguresApplicationAudioSession = false
+                try? AVAudioSession.sharedInstance().setCategory(
+                    .playAndRecord, mode: .videoRecording,
+                    options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
+                try? AVAudioSession.sharedInstance().setActive(true)
+
                 self.session.beginConfiguration()
                 self.session.sessionPreset = .high
                 defer { self.session.commitConfiguration() }
@@ -106,7 +147,19 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
             return
         }
 
-        sessionQueue.async { self.session.startRunning() }
+        // Attached before the session starts: hooking a preview layer up to a session
+        // that is already running blocks the main thread for most of a second, which
+        // was the freeze between Continue and the camera.
+        _ = previewView
+
+        sessionQueue.async {
+            self.session.startRunning()
+            // A running session with a mic input mutes every haptic in the app — the
+            // rest picker's ticks, the shutter, all of it. iOS lets them through only
+            // when asked, and the capture session reconfigures the audio session as it
+            // starts, so this goes after `startRunning`.
+            try? AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(true)
+        }
         let stops = Self.zoomStops(for: camera, base: baseZoomFactor)
         // Attempts are filmed close to the wall, so the widest lens is the useful default.
         let start = stops.contains(Self.preferredZoom) ? Self.preferredZoom : 1
@@ -181,6 +234,15 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
         default:
             // The Simulator reports no device at all; treat that as "fall back", not "denied".
             return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) == nil
+        }
+    }
+
+    /// Stops or restarts the feed without tearing the session down — used while a
+    /// full-screen timer covers the camera, which also gives the app its haptics back.
+    func setRunning(_ running: Bool) {
+        sessionQueue.async {
+            if running, !self.session.isRunning { self.session.startRunning() }
+            if !running, self.session.isRunning { self.session.stopRunning() }
         }
     }
 
@@ -260,16 +322,12 @@ extension CaptureController: AVCaptureFileOutputRecordingDelegate {
     }
 }
 
-/// Live camera feed.
+/// Live camera feed. The view is the controller's own, already attached to the
+/// session, so showing it costs nothing.
 struct CameraPreview: UIViewRepresentable {
-    let session: AVCaptureSession
+    let capture: CaptureController
 
-    func makeUIView(context: Context) -> PreviewView {
-        let view = PreviewView()
-        view.videoPreviewLayer.session = session
-        view.videoPreviewLayer.videoGravity = .resizeAspectFill
-        return view
-    }
+    func makeUIView(context: Context) -> PreviewView { capture.previewView }
 
     func updateUIView(_ uiView: PreviewView, context: Context) {}
 

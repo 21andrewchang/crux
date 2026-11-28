@@ -11,17 +11,9 @@ struct RootView: View {
     @State private var store = Store.shared
 
     var body: some View {
-        Group {
-            // In front of the whole flow rather than inside it: the app says what it is
-            // before it asks anything, and after that it never comes back.
-            if !onboarding.hasSeenIntro {
-                IntroView(onFinish: onboarding.finishIntro)
-            } else {
-                phases
-            }
-        }
-        .animation(.easeInOut(duration: 0.25), value: onboarding.hasSeenIntro)
-        .animation(.easeInOut(duration: 0.25), value: onboarding.phase)
+        // v3: straight to the session. Onboarding and the paywall are bypassed, not
+        // deleted — `phases` still holds the old flow for when it comes back.
+        HomeView()
         // The warm-up page is gone: it is a folder on the session page now. Swept
         // across every note at launch rather than only as one is opened, because the
         // list reads notes it has not opened — the row's preview, the climb names, and

@@ -201,7 +201,7 @@ final class FilmstripView: UIView, UIScrollViewDelegate, UIGestureRecognizerDele
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private static let pinGlyph = UIImage(
-        systemName: "text.bubble.fill",
+        systemName: "bookmark.fill",
         withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
 
     private func style(band: UIView) {
@@ -282,12 +282,15 @@ final class FilmstripView: UIView, UIScrollViewDelegate, UIGestureRecognizerDele
 
     private func layoutBookmarks() {
         for pin in bookmarkViews {
-            // Over the middle of what the note is about, not its first frame. Full
-            // height with the glyph centred: the strip is short enough that a
-            // fixed-size marker would be clipped by the scroll view's own bounds.
-            pin.frame = CGRect(x: CGFloat(pin.centre) * pointsPerSecond - 13, y: 0,
-                               width: 26, height: bounds.height)
+            pin.frame = pinFrame(start: pin.stamp, centre: pin.centre, isClip: pin.isClip)
         }
+    }
+
+    /// Over the middle of what the note is about, not its first frame. Full height
+    /// with the glyph centred: the strip is short enough that a fixed-size marker
+    /// would be clipped by the scroll view's own bounds.
+    private func pinFrame(start: TimeInterval, centre: TimeInterval, isClip: Bool) -> CGRect {
+        CGRect(x: CGFloat(centre) * pointsPerSecond - 13, y: 0, width: 26, height: bounds.height)
     }
 
     /// A band per clip, and — on the open note's — a handle at each end. The handles
@@ -327,8 +330,8 @@ final class FilmstripView: UIView, UIScrollViewDelegate, UIGestureRecognizerDele
         editingBand.isHidden = !editing.isClip
         editingBand.frame = frame(from: editing.start, to: editing.end)
         editingPin.isHidden = false
-        editingPin.frame = CGRect(x: CGFloat(editing.centre) * pointsPerSecond - 13, y: 0,
-                                  width: 26, height: bounds.height)
+        editingPin.frame = pinFrame(start: editing.start, centre: editing.centre,
+                                    isClip: editing.isClip)
         startHandle.isHidden = false
         endHandle.isHidden = false
         for (handle, moment) in [(startHandle, editing.start), (endHandle, editing.end)] {
@@ -436,6 +439,7 @@ final class FilmstripView: UIView, UIScrollViewDelegate, UIGestureRecognizerDele
             let pin = BookmarkPin(image: Self.pinGlyph)
             pin.stamp = mark.start
             pin.centre = mark.centre
+            pin.isClip = mark.isClip
             pin.tintColor = .systemYellow
             pin.contentMode = .center
             pin.isUserInteractionEnabled = true
@@ -605,6 +609,8 @@ final class BookmarkPin: UIImageView {
     /// The moment a tap opens — the note's start, not where the bubble is drawn.
     var stamp: TimeInterval = 0
     var centre: TimeInterval = 0
+    /// A clip's pin sits at the start of its stretch; a single moment's on the moment.
+    var isClip = false
 }
 
 /// A clip's stretch on the strip, carrying the note it belongs to so a tap anywhere

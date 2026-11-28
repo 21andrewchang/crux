@@ -129,7 +129,7 @@ struct AttemptFlowView: View {
 
             switch capture.status {
             case .ready, .recording:
-                CameraPreview(session: capture.session).ignoresSafeArea()
+                CameraPreview(capture: capture).ignoresSafeArea()
             case .simulated(let reason):
                 simulatorStandIn(reason)
             case .denied:
@@ -477,12 +477,6 @@ struct AttemptFlowView: View {
     private func ingest(url: URL, stoppedAt: Date, fromCamera: Bool) {
         Task {
             let result = await VideoStore.ingest(recordingAt: url, attemptID: attemptID)
-            // A take filmed here also lands in Photos, the way any other video shot on
-            // the phone would. Videos pulled *out* of the library are already there.
-            if fromCamera {
-                let saved = VideoStore.directory.appendingPathComponent(result.video)
-                Task.detached { await PhotoLibraryExport.save(videoAt: saved) }
-            }
             await MainActor.run {
                 onCapture(CapturedAttempt(
                     videoFilename: result.video,
@@ -535,7 +529,7 @@ private struct VideoLibraryPicker: UIViewControllerRepresentable {
 }
 
 /// Dips on touch the way the Camera shutter does — no highlight, just a nudge in scale.
-private struct ShutterButtonStyle: ButtonStyle {
+struct ShutterButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.92 : 1)

@@ -1,0 +1,137 @@
+import SwiftData
+import SwiftUI
+
+/// Every bookmark across every session, in a grid under each session's date.
+///
+/// A bookmark is a note line on an attempt that opens with a clock ("0:12 fell here",
+/// or "0:12-0:15" for a stretch). Tapping one opens the whole attempt, parked and
+/// playing from that moment.
+struct BookmarksView: View {
+    @Environment(\.modelContext) private var modelContext
+    let sessions: [ClimbSession]
+
+    @State private var opened: Bookmark?
+    @State private var stopwatch = StopwatchModel()
+
+    struct Bookmark: Identifiable, Hashable {
+        let attempt: Attempt
+        let ordinal: Int
+        let start: TimeInterval
+        let text: String
+        var id: String { "\(attempt.id)-\(start)" }
+    }
+
+    private var groups: [(session: ClimbSession, marks: [Bookmark])] {
+        sessions.compactMap { session in
+            let takes = session.liveAttempts.sorted { $0.createdAt < $1.createdAt }
+            let marks = takes.enumerated().flatMap { index, take in
+                Self.bookmarks(in: take, ordinal: index + 1)
+            }
+            return marks.isEmpty ? nil : (session, marks)
+        }
+    }
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
+
+    var body: some View {
+        let groups = groups
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 20, pinnedViews: []) {
+                ForEach(groups, id: \.session.persistentModelID) { group in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(group.session.createdAt.formatted(.dateTime.weekday(.wide).month().day()))
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Color.dim)
+                            .padding(.horizontal, 16)
+                        LazyVGrid(columns: columns, spacing: 2) {
+                            ForEach(group.marks) { mark in
+                                Button { opened = mark } label: { tile(mark) }
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.top, 8)
+        }
+        .background(Color.black)
+        .overlay {
+            if groups.isEmpty {
+                Text("No bookmarks yet")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Color.dim)
+            }
+        }
+        .navigationTitle("Bookmarks")
+        .navigationBarTitleDisplayMode(.inline)
+        // The standard attempt feed, one page per bookmark: back swipe to leave,
+        // swipe up for the next bookmark, two fingers to zoom.
+        .navigationDestination(item: $opened) { mark in
+            AttemptFeedView(
+                items: groups.flatMap(\.marks).map {
+                    AttemptFeedView.Item(take: $0.attempt, startAt: $0.start, id: $0.id)
+                },
+                start: mark.id,
+                stopwatch: stopwatch,
+                onRemove: remove,
+                onDone: { opened = nil }
+            )
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private func remove(_ take: Attempt) {
+        take.deletedAt = Date()
+        try? modelContext.save()
+        if groups.isEmpty { opened = nil }
+    }
+
+    private func tile(_ mark: Bookmark) -> some View {
+        Color.white.opacity(0.06)
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let image = VideoStore.thumbnail(for: mark.attempt) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                }
+            }
+            .clipped()
+            .overlay(alignment: .bottomLeading) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "bookmark.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color(.systemYellow))
+                        Text(NoteTimestamp.display(for: mark.start))
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    }
+                    if !mark.text.isEmpty {
+                        Text(mark.text)
+                            .font(.system(size: 12, weight: .medium))
+                            .lineLimit(2)
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(LinearGradient(colors: [.clear, .black.opacity(0.7)],
+                                           startPoint: .top, endPoint: .bottom))
+            }
+    }
+
+    /// The attempt's bookmarks: each note line that opens with a clock, with the
+    /// words that follow it.
+    static func bookmarks(in attempt: Attempt, ordinal: Int) -> [Bookmark] {
+        attempt.notes.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line in
+            let text = String(line)
+            let ns = text as NSString
+            guard let match = NoteTimestamp.regex.firstMatch(
+                in: text, range: NSRange(location: 0, length: ns.length)) else { return nil }
+            let token = ns.substring(with: match.range)
+            let rest = ns.substring(from: match.range.upperBound)
+                .trimmingCharacters(in: .whitespaces)
+            return Bookmark(attempt: attempt, ordinal: ordinal,
+                            start: NoteTimestamp.seconds(from: token), text: rest)
+        }
+    }
+}
