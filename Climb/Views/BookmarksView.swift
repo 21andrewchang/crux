@@ -1,7 +1,8 @@
 import SwiftData
 import SwiftUI
 
-/// Every bookmark across every session, in a grid under each session's date.
+/// Every bookmark across every session in one grid, oldest at the top and newest at
+/// the bottom, opening scrolled to the bottom — the same as Videos.
 ///
 /// A bookmark is a note line on an attempt that opens with a clock ("0:12 fell here",
 /// or "0:12-0:15" for a stretch). Tapping one opens the whole attempt, parked and
@@ -12,6 +13,9 @@ struct BookmarksView: View {
 
     @State private var opened: Bookmark?
     @State private var stopwatch = StopwatchModel()
+    @State private var position = ScrollPosition(edge: .bottom)
+    /// Only on first opening: coming back from a video keeps where you were.
+    @State private var settled = false
 
     struct Bookmark: Identifiable, Hashable {
         let attempt: Attempt
@@ -21,54 +25,68 @@ struct BookmarksView: View {
         var id: String { "\(attempt.id)-\(start)" }
     }
 
-    private var groups: [(session: ClimbSession, marks: [Bookmark])] {
-        sessions.compactMap { session in
+    /// Oldest attempt first, and through one attempt in the order of its clock.
+    private var marks: [Bookmark] {
+        var all: [Bookmark] = []
+        for session in sessions {
             let takes = session.liveAttempts.sorted { $0.createdAt < $1.createdAt }
-            let marks = takes.enumerated().flatMap { index, take in
-                Self.bookmarks(in: take, ordinal: index + 1)
+            for (index, take) in takes.enumerated() {
+                all += Self.bookmarks(in: take, ordinal: index + 1)
             }
-            return marks.isEmpty ? nil : (session, marks)
         }
+        return all.sorted(by: Self.earlier)
+    }
+
+    private static func earlier(_ a: Bookmark, _ b: Bookmark) -> Bool {
+        if a.attempt.createdAt != b.attempt.createdAt {
+            return a.attempt.createdAt < b.attempt.createdAt
+        }
+        return a.start < b.start
     }
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
     var body: some View {
-        let groups = groups
+        let marks = marks
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20, pinnedViews: []) {
-                ForEach(groups, id: \.session.persistentModelID) { group in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(group.session.createdAt.formatted(.dateTime.weekday(.wide).month().day()))
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Color.dim)
-                            .padding(.horizontal, 16)
-                        LazyVGrid(columns: columns, spacing: 2) {
-                            ForEach(group.marks) { mark in
-                                Button { opened = mark } label: { tile(mark) }
-                                    .buttonStyle(.plain)
-                            }
-                        }
-                    }
+            LazyVGrid(columns: columns, spacing: 2) {
+                ForEach(marks) { mark in
+                    Button { opened = mark } label: { tile(mark) }
+                        .buttonStyle(.plain)
                 }
             }
-            .padding(.top, 8)
+            // Clear of the tab bar, the same as Videos.
+            .padding(.bottom, 58)
+        }
+        .defaultScrollAnchor(.bottom)
+        .scrollPosition($position)
+        // A lazy grid only guesses the height of rows it has not drawn, so the anchor
+        // alone stops short of the end. Once it has laid out, go to the true bottom.
+        .task {
+            guard !settled else { return }
+            settled = true
+            position.scrollTo(edge: .bottom)
+            try? await Task.sleep(for: .milliseconds(50))
+            position.scrollTo(edge: .bottom)
         }
         .background(Color.black)
         .overlay {
-            if groups.isEmpty {
+            if marks.isEmpty {
                 Text("No bookmarks yet")
                     .font(.system(size: 15))
                     .foregroundStyle(Color.dim)
             }
         }
-        .navigationTitle("Bookmarks")
-        .navigationBarTitleDisplayMode(.inline)
+        // The title floats over the grid, which scrolls under it, as in Photos.
+        .safeAreaBar(edge: .top) {
+            LibraryTitle(title: "Bookmarks", count: marks.count, noun: "Bookmark")
+        }
+        .toolbar(.hidden, for: .navigationBar)
         // The standard attempt feed, one page per bookmark: back swipe to leave,
         // swipe up for the next bookmark, two fingers to zoom.
         .navigationDestination(item: $opened) { mark in
             AttemptFeedView(
-                items: groups.flatMap(\.marks).map {
+                items: marks.map {
                     AttemptFeedView.Item(take: $0.attempt, startAt: $0.start, id: $0.id)
                 },
                 start: mark.id,
@@ -84,7 +102,7 @@ struct BookmarksView: View {
     private func remove(_ take: Attempt) {
         take.deletedAt = Date()
         try? modelContext.save()
-        if groups.isEmpty { opened = nil }
+        if marks.isEmpty { opened = nil }
     }
 
     private func tile(_ mark: Bookmark) -> some View {

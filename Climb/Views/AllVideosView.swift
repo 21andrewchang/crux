@@ -29,7 +29,9 @@ struct AllVideosView: View {
                         .buttonStyle(.plain)
                 }
             }
-            .padding(.top, 8)
+            // Clear of the tab bar: scrolling to the bottom edge does not count the
+            // bar's inset, so the last row would otherwise sit under it.
+            .padding(.bottom, 58)
         }
         .defaultScrollAnchor(.bottom)
         .scrollPosition($position)
@@ -50,8 +52,11 @@ struct AllVideosView: View {
                     .foregroundStyle(Color.dim)
             }
         }
-        .navigationTitle("Videos")
-        .navigationBarTitleDisplayMode(.inline)
+        // The title floats over the grid, which scrolls under it, as in Photos.
+        .safeAreaBar(edge: .top) {
+            LibraryTitle(title: "Videos", count: takes.count, noun: "Video")
+        }
+        .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(item: $opened) { take in
             AttemptFeedView(
                 takes: takes,
@@ -80,5 +85,31 @@ struct AllVideosView: View {
                 }
             }
             .clipped()
+    }
+}
+
+/// The Photos library's title: big, bold and pinned top-left over the grid, with the
+/// count under it. Hosted in `safeAreaBar(edge: .top)`, so the scroll view draws the
+/// system's own soft scroll-edge effect behind it — the same dim-and-soften as Photos,
+/// rather than a hand-rolled blur. An exception to the no-fade rule, Andrew's call.
+struct LibraryTitle: View {
+    let title: String
+    let count: Int
+    let noun: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.system(size: 34, weight: .bold))
+            if count > 0 {
+                Text("\(count.formatted()) \(count == 1 ? noun : noun + "s")")
+                    .font(.system(size: 17, weight: .semibold).monospacedDigit())
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

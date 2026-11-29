@@ -15,12 +15,11 @@ struct SessionCameraView: View {
     /// Today's load plan, worked out by the session flow during the check-in so that
     /// opening the camera does none of it.
     var plan: LoadEngine.Plan?
-    var onEnd: () -> Void
+    @Environment(TabChrome.self) private var chrome: TabChrome?
 
     /// The take waiting on its rating. The menu is up whenever this is set.
     @State private var rating: Attempt?
     @State private var isSaving = false
-    @State private var isConfirmingEnd = false
     @State private var showingTakes = false
     @State private var rest = RestTimer()
     /// When the last take stopped — the rest clock counts up from here.
@@ -29,18 +28,14 @@ struct SessionCameraView: View {
     private var recording: Bool { capture.status == .recording }
 
     var body: some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            VStack(spacing: 0) {
-                viewfinder
-                    .frame(width: width, height: width * 16 / 9)
-                    .clipped()
-                bottomStrip
-                    .padding(.top, 16)
-                    .frame(maxHeight: .infinity, alignment: .top)
-            }
-        }
+        // 9:16, as the takes are recorded, as big as fits above the tab bar.
+        viewfinder
+            .aspectRatio(9 / 16, contentMode: .fit)
+            .clipShape(.rect(cornerRadius: 12))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color.black.ignoresSafeArea())
+        // The tab bar steps aside mid-take and while anything is up over the camera.
+        .onChange(of: busy, initial: true) { _, busy in chrome?.cameraBusy = busy }
         .overlay {
             EffortMenu(
                 isPresented: rating != nil,
@@ -48,10 +43,6 @@ struct SessionCameraView: View {
                 onPick: { rate($0) },
                 onDismiss: { rating = nil }
             )
-        }
-        .alert("End Session?", isPresented: $isConfirmingEnd) {
-            Button("Cancel", role: .cancel) {}
-            Button("End", role: .destructive) { end() }
         }
         .overlay {
             switch rest.screen {
@@ -98,6 +89,7 @@ struct SessionCameraView: View {
         // Mode too, which only shortens auto-lock and does not override it.
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear {
+            chrome?.cameraBusy = false
             UIApplication.shared.isIdleTimerDisabled = false
             capture.teardown()
         }
@@ -127,39 +119,8 @@ struct SessionCameraView: View {
             VStack(spacing: 0) {
                 if recording { recordingClock.padding(.top, 16) }
                 Spacer()
-                shutter.padding(.bottom, 14)
+                controls.padding(.bottom, 14)
             }
-
-            loadBadge
-                .padding(16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-    }
-
-    // MARK: Load
-
-    /// The count against today's ceiling, top left in a blurred bubble the way Camera
-    /// shows resolution and frame rate. Yellow once past the ceiling; never a block.
-    @ViewBuilder
-    private var loadBadge: some View {
-        let done = session.liveAttempts.map(\.effortRaw)
-        let over = plan?.isOver(done: done) ?? false
-        VStack(alignment: .leading, spacing: 8) {
-            Group {
-                if let ceiling = plan?.ceilingAttempts(done: done) {
-                    Text("\(done.count) / \(ceiling)")
-                } else {
-                    Text("\(done.count)")
-                }
-            }
-            .font(.system(size: 17, weight: .semibold).monospacedDigit())
-            .foregroundStyle(over ? Color.yellow : .white)
-            .contentTransition(.numericText())
-            .padding(.horizontal, 14)
-            .frame(height: 36)
-            .background(.ultraThinMaterial, in: .capsule)
-            .environment(\.colorScheme, .dark)
-            .animation(.snappy, value: done)
         }
     }
 
@@ -231,30 +192,28 @@ struct SessionCameraView: View {
         .animation(.bouncy(duration: 0.28), value: capture.status)
     }
 
-    // MARK: Bottom strip
+    // MARK: Controls
 
-    private var bottomStrip: some View {
-        GlassEffectContainer(spacing: 12) { bottomRow }
+    private var busy: Bool {
+        recording || isSaving || rating != nil || rest.screen != .none
     }
 
-    private var bottomRow: some View {
-        HStack {
+    /// Along the viewfinder's foot as Camera lays it out: the last take, the shutter,
+    /// and the rest timer, each in a third of the width.
+    private var controls: some View {
+        // No shared glass container: it would melt the shutter's glass ring into the
+        // red disc inside it.
+        HStack(spacing: 0) {
             takesButton
-            Spacer()
+                .frame(maxWidth: .infinity)
+                .opacity(recording ? 0 : 1)
+                .allowsHitTesting(!recording)
+            shutter
             RestTimerPill(timer: rest)
-            Spacer()
-            Button { isConfirmingEnd = true } label: {
-                Text("End")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 47, height: 47)
-                    .glassEffect(.regular.interactive(), in: .circle)
-            }
-            .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+                .opacity(recording ? 0 : 1)
+                .allowsHitTesting(!recording)
         }
-        .padding(.horizontal, 32)
-        .opacity(recording ? 0 : 1)
-        .allowsHitTesting(!recording)
         .animation(.easeInOut(duration: 0.2), value: recording)
     }
 
@@ -322,13 +281,6 @@ struct SessionCameraView: View {
         rating = nil
     }
 
-    private func end() {
-        capture.teardown()
-        session.end()
-        try? modelContext.save()
-        Haptics.sessionEnded()
-        onEnd()
-    }
 }
 
 /// Every take in a session, as Photos lays out a library: square tiles, newest last,
@@ -644,6 +596,10 @@ struct AttemptFeedView: View {
     }
 
     var body: some View {
+        feed.coversTabBar()
+    }
+
+    private var feed: some View {
         ZStack {
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
@@ -771,7 +727,27 @@ struct AttemptFeedView: View {
     /// One video. Sized off the scroll view itself, not the safe area: the keyboard and
     /// the sheet's own drag both move the insets, and a page sized off them stops
     /// matching the paging.
+    @ViewBuilder
     private func page(_ item: Item, proxy: ScrollViewProxy) -> some View {
+        // Only the page in view and its neighbours get a player. Opened on the last of
+        // a few hundred videos, the lazy stack lays out every page above it on the way
+        // down, and a player made for each one was a few hundred players at once —
+        // enough to stall the media server and leave the screen black.
+        if neighbourhood.contains(item.id) {
+            livePage(item, proxy: proxy)
+        } else {
+            Color.black
+                .overlay {
+                    if let image = VideoStore.thumbnail(for: item.take) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    }
+                }
+                .containerRelativeFrame([.horizontal, .vertical])
+                .clipped()
+        }
+    }
+
+    private func livePage(_ item: Item, proxy: ScrollViewProxy) -> some View {
         let player: AVPlayer = players.player(for: item)
         let lifted: Bool = isZooming && item.id == current
         return FeedPage(player: player, isZooming: $isZooming, isFast: $isFast,
