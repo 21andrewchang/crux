@@ -15,18 +15,21 @@ struct LoadDashboard: View {
             // Where you are, once there is a normal to be somewhere against.
             // The month on the left at the size the old Today page drew it; the
             // month's averages on the right.
-            // The month's name over the whole row, so the averages start level with
+            // The section's name over the whole row, so the averages start level with
             // the calendar's first row of squares rather than with the name.
             VStack(alignment: .leading, spacing: 6) {
-            Text(Date().formatted(.dateTime.month(.wide)))
+            Text("This Month")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Color.dim)
-            HStack(alignment: .top, spacing: 48) {
+            HStack(alignment: .top, spacing: 24) {
                 // A little under half: the right side is words, and needs the room.
                 VolumeMonth(days: dayLoads(trained), normal: plan.sessionSize)
                     .containerRelativeFrame(.horizontal) { width, _ in (width - 56) * 0.42 }
+                // Against the right edge, as the calendar is against the left, so the
+                // spare width falls between them rather than all on the right.
                 averages(thisMonth(trained))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .frame(maxHeight: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
             // The calendar sets the height; the 2x2 stretches to fill it.
             .fixedSize(horizontal: false, vertical: true)
@@ -81,7 +84,7 @@ struct LoadDashboard: View {
         // A grid so the left column is only as wide as its numbers need, and the right
         // one — where "Fatigue" and "Fingers" live — gets everything else. A clear
         // middle row takes the slack, pinning the rows to the calendar's edges.
-        return Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 0) {
+        return Grid(alignment: .leading, horizontalSpacing: 32, verticalSpacing: 0) {
             GridRow(alignment: .top) {
                 cell(label: "Attempts") {
                     Image(systemName: "square.stack.3d.up.fill")
@@ -155,13 +158,17 @@ struct LoadDashboard: View {
     /// Today's plan as it stands before checking in. If a session is already running
     /// today, its own check-in is used.
     private func todayPlan(_ trained: [ClimbSession]) -> LoadEngine.Plan {
+        Self.todayPlan(sessions: sessions, trained: trained)
+    }
+
+    static func todayPlan(sessions: [ClimbSession], trained: [ClimbSession]) -> LoadEngine.Plan {
         let calendar = Calendar.current
         let now = Date()
         let today = sessions.first { calendar.isDateInToday($0.startedAt ?? $0.createdAt) }
         let history = trained
             .filter { $0 !== today && ($0.startedAt ?? $0.createdAt) < now }
             .map(\.loadInput)
-        return LoadEngine.plan(history: history, today: today?.loadRecovery ?? .good, now: now)
+        return LoadEngine.plan(history: history, now: now)
     }
 
     private func phaseTitle(_ phase: LoadEngine.Phase) -> String? {

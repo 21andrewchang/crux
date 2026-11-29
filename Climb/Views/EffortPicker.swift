@@ -5,9 +5,39 @@ import SwiftUI
 /// question has been dealt with.
 struct EffortButton: View {
     let effort: Effort?
+    enum Style { case capsule, rail, bar }
+    /// `bar`: in a system bar, which draws the glass around the item itself.
+    var style: Style = .capsule
     var action: () -> Void
 
     var body: some View {
+        switch style {
+        case .rail: railBody
+        case .capsule, .bar: capsuleBody
+        }
+    }
+
+    /// For the feed's rail: a glass disc with the effort's dot, its word underneath.
+    private var railBody: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Circle()
+                    .fill(effort?.color ?? Color.white.opacity(0.4))
+                    .frame(width: 18, height: 18)
+                    .frame(width: 48, height: 48)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                Text(effort?.label ?? "Effort")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.paper)
+                    .shadow(color: .black.opacity(0.6), radius: 2)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .animation(.smooth(duration: 0.25), value: effort)
+    }
+
+    private var capsuleBody: some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Circle()
@@ -21,9 +51,9 @@ struct EffortButton: View {
                     // and barely there.
                     .foregroundStyle(Color.paper)
             }
-            .padding(.horizontal, 16)
-            .frame(height: 48)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .padding(.horizontal, style == .bar ? 6 : 16)
+            .frame(height: style == .bar ? 36 : 48)
+            .glassEffect(style == .bar ? .identity : .regular.interactive(), in: .capsule)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
@@ -110,31 +140,18 @@ struct EffortMenu: View {
         .transition(.scale(scale: 0.9).combined(with: .opacity))
     }
 
-    /// What is being asked, and the way out of asking it. The ✕ is the same disc the
-    /// player's own controls are drawn on, so closing this card feels like closing
-    /// anything else on the page.
+    /// What is being asked. No close button: picking an answer, or a tap outside the
+    /// card, takes it away.
     private var header: some View {
-        HStack {
-            Text("Effort")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(.white)
-
-            Spacer(minLength: 0)
-
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(.white.opacity(0.14)))
-                    .contentShape(.circle)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.leading, 22)
-        // Even with the card's top inset, so the disc sits square in the corner.
-        .padding(.trailing, 18)
-        .padding(.bottom, 12)
+        Text("Effort")
+            .font(.system(size: 18, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 22)
+            .padding(.trailing, 18)
+            // The height the ✕ disc used to give the row, so the rows don't move up.
+            .frame(minHeight: 34)
+            .padding(.bottom, 12)
     }
 
     /// The colour on the left, the word beside it, and a tick when it is the answer —

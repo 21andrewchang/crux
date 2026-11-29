@@ -1,4 +1,5 @@
 import AVFoundation
+import ImageIO
 import UIKit
 
 /// Owns the on-disk video and thumbnail files backing `Attempt`.
@@ -96,9 +97,59 @@ enum VideoStore {
         if let cached = thumbnails.object(forKey: key) { return cached }
         guard let image = UIImage(contentsOfFile: directory.appendingPathComponent(name).path)?
             .preparingForDisplay() else { return nil }
-        thumbnails.setObject(image, forKey: key)
+        thumbnails.setObject(image, forKey: key, cost: cost(image))
         return image
     }
 
-    private static let thumbnails = NSCache<NSString, UIImage>()
+    /// Bounded, so a scroll through every video cannot hold every poster at once: a
+    /// grid tile's poster is about 0.6 MB decoded, so this keeps a few hundred.
+    private static let thumbnails: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 160 * 1024 * 1024
+        return cache
+    }()
+
+    private static func cost(_ image: UIImage) -> Int {
+        guard let cg = image.cgImage else { return 0 }
+        return cg.bytesPerRow * cg.height
+    }
+
+    /// The poster if it is already decoded, without touching the disk — for a grid
+    /// tile to draw it on its first frame when it can.
+    static func cachedThumbnail(for attempt: Attempt) -> UIImage? {
+        cachedThumbnail(named: attempt.thumbnailFilename)
+    }
+
+    static func cachedThumbnail(named name: String?) -> UIImage? {
+        guard let name else { return nil }
+        return thumbnails.object(forKey: name as NSString)
+    }
+
+    /// The poster, read and decoded off the main thread. For the Videos and Bookmarks
+    /// grids, which pass hundreds of tiles in one flick: the synchronous read above is
+    /// a few milliseconds a tile, and a row of three on one frame is a dropped frame.
+    static func loadThumbnail(for attempt: Attempt) async -> UIImage? {
+        await loadThumbnail(named: attempt.thumbnailFilename)
+    }
+
+    /// The same, from the file name alone — for tiles that hold no model.
+    static func loadThumbnail(named name: String?) async -> UIImage? {
+        guard let name else { return nil }
+        let key = name as NSString
+        if let cached = thumbnails.object(forKey: key) { return cached }
+        let url = directory.appendingPathComponent(name)
+        let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                      kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceCreateThumbnailWithTransform: true,
+                      kCGImageSourceShouldCacheImmediately: true,
+                      kCGImageSourceThumbnailMaxPixelSize: 400,
+                  ] as CFDictionary)
+            else { return nil }
+            return UIImage(cgImage: cg)
+        }.value
+        if let image { thumbnails.setObject(image, forKey: key, cost: cost(image)) }
+        return image
+    }
 }

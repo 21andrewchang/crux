@@ -68,7 +68,8 @@ struct AttemptDetailView: View {
             isActive: isActive,
             sharedPlayer: sharedPlayer,
             showsVideo: showsVideo,
-            controller: controller
+            controller: controller,
+            controlsInBar: usesNavigationBar
         ) {
             controls
         }
@@ -89,6 +90,16 @@ struct AttemptDetailView: View {
                 // intention beside it says whether that was the thing you were after.
                 if !focus.isEmpty {
                     FocusBanner(text: focus)
+                }
+            }
+        }
+        .toolbar {
+            if usesNavigationBar {
+                // Its own piece of glass, apart from the menu. The feed's menu is laid
+                // down first, so the gap goes between it and this.
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) {
+                    EffortButton(effort: attempt.effort, style: .bar) { isPickingEffort = true }
                 }
             }
         }
@@ -154,14 +165,20 @@ struct AttemptDetailView: View {
     }
 
     /// Effort at the leading edge. v3 keeps rest on the camera, not here.
-    private var controls: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
-                EffortButton(effort: attempt.effort) {
-                    isPickingEffort = true
-                }
+    /// In the feed it goes up into the top bar as its own item, and the rail keeps the
+    /// bookmark alone.
+    @ViewBuilder private var controls: some View {
+        if usesNavigationBar {
+            EmptyView()
+        } else {
+            GlassEffectContainer(spacing: 12) {
+                HStack(spacing: 12) {
+                    EffortButton(effort: attempt.effort) {
+                        isPickingEffort = true
+                    }
 
-                Spacer(minLength: 0)
+                    Spacer(minLength: 0)
+                }
             }
         }
     }

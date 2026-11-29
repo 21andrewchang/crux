@@ -70,7 +70,15 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
     }
 
     @MainActor func prepare() async {
-        guard !didPrepare else { return }
+        #if DEBUG
+        print("[Camera] prepare (already: \(didPrepare)) status \(status)")
+        #endif
+        // Already set up: leaving the camera tears the feed down, so coming back has to
+        // start it again — otherwise the preview sits frozen on its last frame.
+        guard !didPrepare else {
+            if status == .ready || status == .recording { setRunning(true) }
+            return
+        }
         didPrepare = true
         let authorized = await requestCameraAccess()
         guard authorized else {
@@ -103,7 +111,10 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
                 try? AVAudioSession.sharedInstance().setCategory(
                     .playAndRecord, mode: .videoRecording,
                     options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
-                try? AVAudioSession.sharedInstance().setActive(true)
+                // A call holding the mic refuses this; then the mic is left out from
+                // the start, rather than added and failing the session a second in.
+                let audioActive = (try? AVAudioSession.sharedInstance().setActive(true)) != nil
+                let useMic = audioActive && !Self.micRefused
 
                 self.session.beginConfiguration()
                 self.session.sessionPreset = .high
@@ -116,7 +127,7 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
                     }
                     self.session.addInput(videoInput)
 
-                    if let mic = AVCaptureDevice.default(for: .audio),
+                    if useMic, let mic = AVCaptureDevice.default(for: .audio),
                        let audioInput = try? AVCaptureDeviceInput(device: mic),
                        self.session.canAddInput(audioInput) {
                         self.session.addInput(audioInput)
@@ -152,6 +163,7 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
         // was the freeze between Continue and the camera.
         _ = previewView
 
+        observeSession()
         sessionQueue.async {
             self.session.startRunning()
             // A running session with a mic input mutes every haptic in the app — the
@@ -168,6 +180,79 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
             self.setZoom(start)
             self.status = .ready
         }
+    }
+
+    /// Watches for the system stopping the feed under us — a runtime error (the media
+    /// server resetting, often memory) or an interruption (another app, the audio
+    /// session, pressure). Either one leaves the preview frozen on its last frame, so
+    /// each is logged and the session started again once it is allowed to run.
+    private func observeSession() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: AVCaptureSession.runtimeErrorNotification,
+                           object: session, queue: nil) { [weak self] note in
+            let error = note.userInfo?[AVCaptureSessionErrorKey] as? AVError
+            print("[Capture] runtime error: \(String(describing: error?.code.rawValue)) \(String(describing: error))")
+            guard let self else { return }
+            self.sessionQueue.async {
+                // Another app holds the mic at a higher priority — a FaceTime or video
+                // call is the usual one — and the session dies trying to take it. Video
+                // matters more than sound here, so carry on without the microphone.
+                if self.isAudioPriorityError(error) {
+                    _ = Self.clearsMicRefusal
+                    Self.micRefused = true
+                    self.dropMicrophone()
+                }
+                if !self.session.isRunning { self.session.startRunning() }
+            }
+        }
+        center.addObserver(forName: AVCaptureSession.wasInterruptedNotification,
+                           object: session, queue: nil) { note in
+            let raw = note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int
+            print("[Capture] interrupted, reason \(String(describing: raw))")
+        }
+        center.addObserver(forName: AVCaptureSession.interruptionEndedNotification,
+                           object: session, queue: nil) { [weak self] _ in
+            print("[Capture] interruption ended")
+            guard let self else { return }
+            self.sessionQueue.async {
+                if !self.session.isRunning { self.session.startRunning() }
+            }
+        }
+        center.addObserver(forName: AVCaptureSession.didStopRunningNotification,
+                           object: session, queue: nil) { _ in
+            print("[Capture] stopped running")
+        }
+    }
+
+    /// Set when the mic was refused for priority, so every later camera this launch
+    /// starts without it instead of failing the same way. Cleared on returning to the
+    /// app, by when the call that held it has often ended.
+    nonisolated(unsafe) private static var micRefused = false
+    private static let clearsMicRefusal: Any = NotificationCenter.default.addObserver(
+        forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil
+    ) { _ in micRefused = false }
+
+    /// `AVAudioSession.ErrorCode.insufficientPriority` ('!pri'), however deep it sits.
+    private func isAudioPriorityError(_ error: AVError?) -> Bool {
+        let priority = AVAudioSession.ErrorCode.insufficientPriority.rawValue
+        var current: NSError? = error.map { $0 as NSError }
+        while let e = current {
+            if e.code == priority { return true }
+            current = e.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+
+    /// Takes the microphone out of the session, so it can run on video alone. On
+    /// `sessionQueue`.
+    private func dropMicrophone() {
+        let mics = session.inputs.compactMap { $0 as? AVCaptureDeviceInput }
+            .filter { $0.device.hasMediaType(.audio) }
+        guard !mics.isEmpty else { return }
+        print("[Capture] microphone unavailable; recording without sound")
+        session.beginConfiguration()
+        mics.forEach(session.removeInput)
+        session.commitConfiguration()
     }
 
     /// Zoom the camera opens at when the phone can reach it.
@@ -240,6 +325,7 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
     /// Stops or restarts the feed without tearing the session down — used while a
     /// full-screen timer covers the camera, which also gives the app its haptics back.
     func setRunning(_ running: Bool) {
+        print("[Capture] setRunning(\(running))")
         sessionQueue.async {
             if running, !self.session.isRunning { self.session.startRunning() }
             if !running, self.session.isRunning { self.session.stopRunning() }
@@ -247,9 +333,17 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
     }
 
     func teardown() {
+        print("[Capture] teardown")
         ticker?.cancel()
         sessionQueue.async {
             if self.session.isRunning { self.session.stopRunning() }
+            // Hand the audio session back. Recording set it to play-and-record, and
+            // left there it kept every replay in the app from starting: the player
+            // took play() and sat paused. Ambient mixes with music and plays muted
+            // video the way the feed wants.
+            let audio = AVAudioSession.sharedInstance()
+            try? audio.setActive(false, options: .notifyOthersOnDeactivation)
+            try? audio.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
         }
     }
 
@@ -327,7 +421,12 @@ extension CaptureController: AVCaptureFileOutputRecordingDelegate {
 struct CameraPreview: UIViewRepresentable {
     let capture: CaptureController
 
-    func makeUIView(context: Context) -> PreviewView { capture.previewView }
+    func makeUIView(context: Context) -> PreviewView {
+        #if DEBUG
+        print("[Camera] preview view made \(Date().timeIntervalSince1970)")
+        #endif
+        return capture.previewView
+    }
 
     func updateUIView(_ uiView: PreviewView, context: Context) {}
 

@@ -1,7 +1,8 @@
 import SwiftData
 import SwiftUI
 
-/// Every bookmark across every session in one grid, oldest at the top and newest at
+/// Every bookmark across every session in one grid, shown in the Videos tab when its
+/// bookmark button is on, oldest at the top and newest at
 /// the bottom, opening scrolled to the bottom — the same as Videos.
 ///
 /// A bookmark is a note line on an attempt that opens with a clock ("0:12 fell here",
@@ -10,10 +11,15 @@ import SwiftUI
 struct BookmarksView: View {
     @Environment(\.modelContext) private var modelContext
     let sessions: [ClimbSession]
+    @Binding var bookmarks: Bool
+    /// Whether the bookmarks are what the Library tab is showing — when to look again.
+    var isActive = true
 
+    /// Read off the store once per load, as Library's tiles are: scrolling never
+    /// fetches, faults or parses a note.
+    @State private var loaded: [Bookmark] = []
     @State private var opened: Bookmark?
     @State private var stopwatch = StopwatchModel()
-    @State private var position = ScrollPosition(edge: .bottom)
     /// Only on first opening: coming back from a video keeps where you were.
     @State private var settled = false
 
@@ -22,6 +28,7 @@ struct BookmarksView: View {
         let ordinal: Int
         let start: TimeInterval
         let text: String
+        var thumbnail: String? = nil
         var id: String { "\(attempt.id)-\(start)" }
     }
 
@@ -47,28 +54,36 @@ struct BookmarksView: View {
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
     var body: some View {
-        let marks = marks
-        ScrollView {
-            LazyVGrid(columns: columns, spacing: 2) {
-                ForEach(marks) { mark in
-                    Button { opened = mark } label: { tile(mark) }
-                        .buttonStyle(.plain)
+        let marks = loaded
+        // No `scrollPosition` binding, as on Library: its write-backs ran this body
+        // again mid-scroll.
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 2) {
+                    ForEach(marks) { mark in
+                        Button { opened = mark } label: { tile(mark) }
+                            .buttonStyle(.plain)
+                            .id(mark.id)
+                    }
+                }
+                // Clear of the tab bar, the same as Videos.
+                .padding(.bottom, 58)
+            }
+            .defaultScrollAnchor(.bottom)
+            .onChange(of: marks.last?.id) { _, last in
+                // A lazy grid only guesses the height of rows it has not drawn, so the
+                // anchor alone stops short of the end. Once, go to the true bottom.
+                guard !settled, let last else { return }
+                settled = true
+                Task {
+                    proxy.scrollTo(last, anchor: .bottom)
+                    try? await Task.sleep(for: .milliseconds(50))
+                    proxy.scrollTo(last, anchor: .bottom)
                 }
             }
-            // Clear of the tab bar, the same as Videos.
-            .padding(.bottom, 58)
         }
-        .defaultScrollAnchor(.bottom)
-        .scrollPosition($position)
-        // A lazy grid only guesses the height of rows it has not drawn, so the anchor
-        // alone stops short of the end. Once it has laid out, go to the true bottom.
-        .task {
-            guard !settled else { return }
-            settled = true
-            position.scrollTo(edge: .bottom)
-            try? await Task.sleep(for: .milliseconds(50))
-            position.scrollTo(edge: .bottom)
-        }
+        .onAppear(perform: reload)
+        .onChange(of: isActive) { _, active in if active { reload() } }
         .background(Color.black)
         .overlay {
             if marks.isEmpty {
@@ -79,7 +94,9 @@ struct BookmarksView: View {
         }
         // The title floats over the grid, which scrolls under it, as in Photos.
         .safeAreaBar(edge: .top) {
-            LibraryTitle(title: "Bookmarks", count: marks.count, noun: "Bookmark")
+            LibraryTitle(title: "Bookmarks", count: marks.count, noun: "Bookmark") {
+                BookmarksToggle(on: $bookmarks)
+            }
         }
         .toolbar(.hidden, for: .navigationBar)
         // The standard attempt feed, one page per bookmark: back swipe to leave,
@@ -87,7 +104,8 @@ struct BookmarksView: View {
         .navigationDestination(item: $opened) { mark in
             AttemptFeedView(
                 items: marks.map {
-                    AttemptFeedView.Item(take: $0.attempt, startAt: $0.start, id: $0.id)
+                    AttemptFeedView.Item(take: $0.attempt, startAt: $0.start, id: $0.id,
+                                         thumbnail: $0.thumbnail)
                 },
                 start: mark.id,
                 stopwatch: stopwatch,
@@ -102,38 +120,40 @@ struct BookmarksView: View {
     private func remove(_ take: Attempt) {
         take.deletedAt = Date()
         try? modelContext.save()
-        if marks.isEmpty { opened = nil }
+        reload()
+        if loaded.isEmpty { opened = nil }
+    }
+
+    private func reload() {
+        loaded = marks.map { mark in
+            var mark = mark
+            mark.thumbnail = mark.attempt.thumbnailFilename
+            return mark
+        }
     }
 
     private func tile(_ mark: Bookmark) -> some View {
-        Color.white.opacity(0.06)
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                if let image = VideoStore.thumbnail(for: mark.attempt) {
-                    Image(uiImage: image).resizable().scaledToFill()
-                }
+        PosterTile(thumbnail: mark.thumbnail)
+            // Marked as a bookmark in the corner; the clock is left out, since the
+            // feed opens playing from it anyway.
+            .overlay(alignment: .topLeading) {
+                Image(systemName: "bookmark.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.bookmark)
+                    .shadow(color: .black.opacity(0.6), radius: 2)
+                    .padding(6)
             }
-            .clipped()
             .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "bookmark.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color(.systemYellow))
-                        Text(NoteTimestamp.display(for: mark.start))
-                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                    }
-                    if !mark.text.isEmpty {
-                        Text(mark.text)
-                            .font(.system(size: 12, weight: .medium))
-                            .lineLimit(2)
-                    }
+                if !mark.text.isEmpty {
+                    Text(mark.text)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(2)
+                        .foregroundStyle(.white)
+                        .padding(6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(LinearGradient(colors: [.clear, .black.opacity(0.7)],
+                                                   startPoint: .top, endPoint: .bottom))
                 }
-                .foregroundStyle(.white)
-                .padding(6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(LinearGradient(colors: [.clear, .black.opacity(0.7)],
-                                           startPoint: .top, endPoint: .bottom))
             }
     }
 

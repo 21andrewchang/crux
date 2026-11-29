@@ -31,6 +31,9 @@ struct CheckInFlow: View {
     /// Backing out of the first question — the session still opens, unchecked. Revising,
     /// it is the way out with the answers left as they were.
     let onSkip: () -> Void
+    /// False for the day's first check-in, which is the way into the app: there is no
+    /// backing out of the first question, only answering it.
+    let canSkip: Bool
     /// What is already stored, so reopening this to change one answer starts from what
     /// was said rather than from nothing.
     @State private var answers: [Int]
@@ -53,7 +56,8 @@ struct CheckInFlow: View {
     init(answers: [Int] = [],
          ending: Ending,
          onFinish: @escaping ([Int]) -> Void,
-         onSkip: @escaping () -> Void) {
+         onSkip: @escaping () -> Void,
+         canSkip: Bool = true) {
         _answers = State(initialValue: CheckIn.migrating(answers))
         // Always the first question, answered or not.
         //
@@ -68,6 +72,7 @@ struct CheckInFlow: View {
         self.ending = ending
         self.onFinish = onFinish
         self.onSkip = onSkip
+        self.canSkip = canSkip
     }
 
     private var isScoring: Bool { index >= CheckIn.fields.count }
@@ -315,6 +320,9 @@ struct CheckInFlow: View {
     private var questionFooter: some View {
         HStack {
             arrow("chevron.left", enabled: true, action: back)
+                // Nothing behind the first question when it cannot be skipped.
+                .opacity(index == 0 && !canSkip ? 0 : 1)
+                .allowsHitTesting(index > 0 || canSkip)
             Spacer()
         }
     }
@@ -338,6 +346,7 @@ struct CheckInFlow: View {
     /// is worse than not having it — the questions only mean anything volunteered.
     private func back() {
         if index == 0 {
+            guard canSkip else { return }
             // PostHog: track check-in skip (backed out on the first question). Only on
             // the way in — backing out of a revision skips nothing, the answers already
             // stand.

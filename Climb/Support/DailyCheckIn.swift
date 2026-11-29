@@ -37,6 +37,12 @@ enum DailyCheckIn {
         UserDefaults.standard.set(answers, forKey: answersKey)
     }
 
+    /// Forgets today's check-in, so it is asked again. DEBUG `-resetCheckIn` only.
+    static func reset() {
+        UserDefaults.standard.removeObject(forKey: dayKey)
+        UserDefaults.standard.removeObject(forKey: answersKey)
+    }
+
     static func isToday(_ date: Date) -> Bool {
         Calendar.current.isDateInToday(date)
     }

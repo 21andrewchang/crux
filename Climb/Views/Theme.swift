@@ -76,6 +76,9 @@ extension Color {
     /// mechanism: the day a second thing borrows it, the first thing stops meaning
     /// anything.
     static let focusYellow = Color(red: 1.000, green: 0.875, blue: 0.169)
+    /// A bookmark's ribbon, wherever one is drawn. Red, like a book's ribbon — and off
+    /// yellow, which already means "look at this" (the limiter, a volume spike).
+    static let bookmark = Color(.systemRed)
 
     // MARK: The mark
 

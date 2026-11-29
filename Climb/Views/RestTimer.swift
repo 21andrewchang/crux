@@ -5,7 +5,7 @@ import UIKit
 ///
 /// - **off** — no countdown; the camera's pill is a bare timer glyph.
 /// - **picking** — full screen, choosing a length.
-/// - **running, full screen** — the big countdown, display turned down.
+/// - **running, full screen** — the big countdown.
 /// - **running, in camera** — the countdown lives in the camera's pill.
 ///
 /// Off/running is `endsAt`; which screen is up is `screen`.
@@ -32,7 +32,8 @@ final class RestTimer {
     func start(_ length: TimeInterval) {
         duration = length
         endsAt = Date().addingTimeInterval(length)
-        screen = .running
+        // Straight back to the camera: the shutter's bubble shows the countdown.
+        screen = .none
         armAlarm()
     }
 
@@ -79,46 +80,89 @@ final class RestTimer {
     }
 }
 
-/// The camera's centre pill: a timer glyph when off, the countdown when running.
-struct RestTimerPill: View {
+/// The rest screens as a card over the dimmed camera — the effort selector's shape
+/// and movement: the ground goes dark on its own beat, the card grows in over it. No
+/// close button: the card's own buttons, or a tap outside, take it away.
+struct RestMenu: View {
     let timer: RestTimer
 
     var body: some View {
-        Button {
-            timer.screen = timer.isRunning ? .running : .picking
-        } label: {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                HStack(spacing: 7) {
-                    Image(systemName: "timer")
-                        .font(.system(size: 17, weight: .semibold))
-                    if timer.isRunning {
-                        let left = timer.remaining(at: context.date)
-                        Text(RestTimer.label(left))
-                            .font(.system(size: 16, weight: .semibold).monospacedDigit())
-                            .contentTransition(.numericText(countsDown: true))
-                    } else {
-                        Text("Rest")
-                            .font(.system(size: 16, weight: .semibold))
-                    }
+        let up = timer.screen != .none
+        ZStack {
+            Color.black.opacity(up ? 0.72 : 0)
+                .ignoresSafeArea()
+                .contentShape(.rect)
+                // Outside the card: put it away. A running rest keeps running.
+                .onTapGesture { timer.screen = .none }
+                .animation(.easeInOut(duration: 0.1), value: up)
+            ZStack {
+                switch timer.screen {
+                case .none: EmptyView()
+                case .picking: card { RestPickerCard(timer: timer) }
+                case .running: card { RestRunningCard(timer: timer) }
                 }
-                .foregroundStyle(timer.isRunning ? Color.yellow : .white)
-                .padding(.horizontal, 20)
-                .frame(minWidth: 47, minHeight: 47)
-                .glassEffect(.regular.interactive(), in: .capsule)
             }
+            .animation(.bouncy(duration: 0.2), value: timer.screen)
         }
-        .buttonStyle(.plain)
-        .animation(.snappy(duration: 0.25), value: timer.isRunning)
+        .ignoresSafeArea()
+        .allowsHitTesting(up)
+        // The screen stays on through the rest. Not switched back off here: the rest
+        // sits over the camera, which keeps the screen on itself and turns that off
+        // when it goes.
+        .onChange(of: up) { _, up in if up { UIApplication.shared.isIdleTimerDisabled = true } }
+    }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .padding(.top, 18)
+            .padding(.bottom, 18)
+            .padding(.horizontal, 18)
+            .frame(maxWidth: 360)
+            .background {
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(Color(white: 0.11))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.5)
+                    }
+                    .shadow(color: .black.opacity(0.5), radius: 30, y: 12)
+            }
+            .padding(.horizontal, 28)
+            .transition(.scale(scale: 0.9).combined(with: .opacity))
     }
 }
 
-/// Full screen, choosing how long to rest — the system wheel, as the Clock app's timer
-/// asks, with its round Cancel and Start under it. Whole minutes only.
-struct RestPickerView: View {
+/// The card's title, set as the effort card's is.
+private func restTitle(_ text: String) -> some View {
+    Text(text)
+        .font(.system(size: 18, weight: .bold))
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 4)
+}
+
+/// One of the card's two buttons, sharing the width.
+private func restButton(_ title: String, fill: Color, text: Color,
+                        action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Text(title)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(text)
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(fill, in: .capsule)
+            .contentShape(.capsule)
+    }
+    .buttonStyle(ShutterButtonStyle())
+}
+
+/// Choosing how long to rest — the system wheel, as the Clock app's timer asks, with
+/// Cancel and Start under it. Whole minutes only.
+struct RestPickerCard: View {
     let timer: RestTimer
 
     static let minutes = Array(1...30)
-    private static let scale: CGFloat = 1.7
+    private static let scale: CGFloat = 1.3
     /// The Clock app's Start green.
     private static let green = Color(red: 0.19, green: 0.82, blue: 0.35)
     /// Each side of the band's split: number right-aligned, unit left-aligned.
@@ -134,8 +178,9 @@ struct RestPickerView: View {
     }
 
     var body: some View {
-        // The wheel dead centre; the buttons along the bottom.
-        Picker("Rest", selection: $selected) {
+        VStack(spacing: 8) {
+            restTitle("Rest")
+            Picker("Rest", selection: $selected) {
                 ForEach(Self.minutes, id: \.self) { minute in
                     // The number on the left half; the right half is left empty for
                     // the fixed "min" laid over the band.
@@ -149,7 +194,7 @@ struct RestPickerView: View {
                 }
             }
             .pickerStyle(.wheel)
-            .frame(width: 180, height: 216)
+            .frame(width: 180, height: 180)
             // "min" stays put in the band while the numbers turn past it, as Clock does.
             .overlay {
                 HStack(spacing: Self.unitGap) {
@@ -165,80 +210,47 @@ struct RestPickerView: View {
             // control is scaled instead — rows, band and touch area together.
             .scaleEffect(Self.scale)
             // scaleEffect doesn't take layout room; reserve what it grows into.
-            .padding(.vertical, 216 * (Self.scale - 1) / 2)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.ignoresSafeArea())
-        .overlay(alignment: .bottom) {
-            HStack {
-                roundButton("Cancel", fill: Color.white.opacity(0.14), text: Color.paper) {
+            .padding(.vertical, 180 * (Self.scale - 1) / 2)
+            HStack(spacing: 12) {
+                restButton("Cancel", fill: Color.white.opacity(0.14), text: Color.paper) {
                     timer.screen = .none
                 }
-                Spacer()
-                roundButton("Start", fill: Self.green.opacity(0.22), text: Self.green) {
+                restButton("Start", fill: Self.green.opacity(0.22), text: Self.green) {
                     timer.start(TimeInterval(selected * 60))
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 40)
+            .padding(.top, 8)
         }
-    }
-
-    /// The Clock app's buttons: a filled disc inside a ring of the same colour.
-    private func roundButton(_ title: String, fill: Color, text: Color,
-                             action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(text)
-                .frame(width: 84, height: 84)
-                .background(fill, in: .circle)
-        }
-        .buttonStyle(ShutterButtonStyle())
     }
 }
 
-/// Full screen, counting down on black with the display turned down. Tap anywhere to
-/// go back to the camera with the countdown still running.
-struct RestRunningView: View {
+/// The countdown. Cancel stops it; a tap outside goes back to the camera with it still
+/// running. The display is left at its own brightness.
+struct RestRunningCard: View {
     let timer: RestTimer
 
-    @State private var brightness: CGFloat = UIScreen.main.brightness
-
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let left = timer.remaining(at: context.date)
-            Text(RestTimer.label(left))
-                .font(.system(size: 112, weight: .light).monospacedDigit())
-                .foregroundStyle(left < 0 ? Color.yellow : Color.paper)
-                .contentTransition(.numericText(countsDown: true))
-                .animation(.snappy, value: Int(left))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .background(Color.black)
-        .ignoresSafeArea()
-        .contentShape(.rect)
-        .onTapGesture { timer.screen = .none }
-        .overlay(alignment: .bottom) {
-            Button { timer.cancel() } label: {
-                Text("Cancel")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.paper)
-                    .padding(.horizontal, 28)
-                    .frame(height: 47)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+        VStack(spacing: 8) {
+            restTitle("Rest")
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let left = timer.remaining(at: context.date)
+                Text(RestTimer.label(left))
+                    .font(.system(size: 72, weight: .light).monospacedDigit())
+                    .foregroundStyle(left < 0 ? Color.yellow : Color.paper)
+                    .contentTransition(.numericText(countsDown: true))
+                    .animation(.snappy, value: Int(left))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
             }
-            .buttonStyle(.plain)
-            .padding(.bottom, 24)
-        }
-        .onAppear {
-            brightness = UIScreen.main.brightness
-            UIScreen.main.brightness = min(brightness, 0.15)
-            UIApplication.shared.isIdleTimerDisabled = true
-        }
-        .onDisappear {
-            UIScreen.main.brightness = brightness
-            // Not switched back off here: the rest screens sit over the camera, which
-            // keeps the screen on itself and turns that off when it goes.
+            HStack(spacing: 12) {
+                restButton("Cancel", fill: Color.white.opacity(0.14), text: Color.paper) {
+                    timer.cancel()
+                }
+                restButton("Hide", fill: Color.white.opacity(0.14), text: Color.paper) {
+                    timer.screen = .none
+                }
+            }
+            .padding(.top, 8)
         }
     }
 }

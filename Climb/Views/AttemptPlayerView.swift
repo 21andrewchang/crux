@@ -36,6 +36,10 @@ struct AttemptPlayerView<Footer: View>: View {
     /// False in the feed: the page below draws the video, and this is the fixed HUD.
     var showsVideo = true
     var controller: AttemptPlayerController? = nil
+    /// In the feed: the footer (effort) and the bookmark button stand in a rail up the
+    /// right edge, just over the playbar, the way a vertical video feed carries its
+    /// actions; the bottom keeps only the playbar.
+    var controlsInBar = false
     /// Extra controls under the playbar row — the review screen's Finish button.
     @ViewBuilder var footer: Footer
 
@@ -130,6 +134,7 @@ struct AttemptPlayerView<Footer: View>: View {
             Button("Delete", role: .destructive, action: deleteShownNote)
         }
         .safeAreaInset(edge: .bottom) { bottomBox }
+
         // The lift above is the one that counts; the automatic one would stack on top
         // of it, and it only ever moved half the box anyway.
         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -175,15 +180,26 @@ struct AttemptPlayerView<Footer: View>: View {
     /// otherwise, and the type checker gives up on it.
     private var bottomBox: some View {
         VStack(spacing: 10) {
+            if controlsInBar {
+                VStack(spacing: 14) {
+                    pencilButton
+                    footer
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+
             playbar
 
             // The pencil rides the footer's leading edge — the corner opposite
             // the rest clock, which was standing empty — so the only two things
             // on this row are the one that writes notes and the one that counts.
-            HStack(spacing: 12) {
-                pencilButton
+            // In the feed both live in the top bar instead, and this is the playbar.
+            if !controlsInBar {
+                HStack(spacing: 12) {
+                    pencilButton
 
-                footer
+                    footer
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -230,7 +246,29 @@ struct AttemptPlayerView<Footer: View>: View {
             watchedClipEnd = clipEndOfNote(at: startAt)
             player.play()
         }
-        if autoplays && isActive { player.play() }
+        if autoplays && isActive {
+            player.play()
+            // Once more when the item is ready, if something paused it on the way in
+            // (an audio session still settling from the camera, most often).
+            let started = player
+            Task { @MainActor in
+                for _ in 0..<40 where item.status != .readyToPlay {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                if isActive, started.currentItem === item, started.timeControlStatus == .paused {
+                    started.play()
+                }
+            }
+        }
+        #if DEBUG
+        let traced = player, tracedItem = item
+        Task { @MainActor in
+            for wait in [0.5, 2.0] {
+                try? await Task.sleep(for: .seconds(wait))
+                print("[Player] \(videoURL.lastPathComponent) active:\(isActive) autoplays:\(autoplays) status:\(tracedItem.status.rawValue) control:\(traced.timeControlStatus.rawValue) waiting:\(traced.reasonForWaitingToPlay?.rawValue ?? "-") same-item:\(traced.currentItem === tracedItem) error:\(String(describing: tracedItem.error))")
+            }
+        }
+        #endif
         let token = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.05, preferredTimescale: 600),
             queue: .main
@@ -597,7 +635,7 @@ struct AttemptPlayerView<Footer: View>: View {
                                      geo.size.width - 5.5)
                     Image(systemName: "bookmark.fill")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color(.systemYellow))
+                        .foregroundStyle(Color.bookmark)
                         .shadow(color: .black.opacity(0.45), radius: 3, y: 1)
                         .frame(width: 26, height: 34)
                         .contentShape(.rect)

@@ -12,16 +12,14 @@ struct SessionCameraView: View {
     let session: ClimbSession
     /// Started by the session flow during the check-in, so it is usually live already.
     @ObservedObject var capture: CaptureController
-    /// Today's load plan, worked out by the session flow during the check-in so that
-    /// opening the camera does none of it.
-    var plan: LoadEngine.Plan?
+    /// Owned by Home, so a rest keeps counting while another tab is up.
+    let rest: RestTimer
     @Environment(TabChrome.self) private var chrome: TabChrome?
 
     /// The take waiting on its rating. The menu is up whenever this is set.
     @State private var rating: Attempt?
     @State private var isSaving = false
     @State private var showingTakes = false
-    @State private var rest = RestTimer()
     /// When the last take stopped — the rest clock counts up from here.
     @State private var lastStoppedAt: Date?
 
@@ -41,28 +39,17 @@ struct SessionCameraView: View {
                 isPresented: rating != nil,
                 selection: rating?.effort,
                 onPick: { rate($0) },
-                onDismiss: { rating = nil }
+                onDismiss: { rating = nil; autoRest() }
             )
         }
-        .overlay {
-            switch rest.screen {
-            case .none: EmptyView()
-            case .picking: RestPickerView(timer: rest).transition(.opacity)
-            case .running: RestRunningView(timer: rest).transition(.opacity)
-            }
-        }
-        .animation(.easeInOut(duration: 0.25), value: rest.screen)
-        // The timer screens cover the camera completely, so the feed (and its mic,
-        // which mutes haptics) is paused under them.
-        .onChange(of: rest.screen) { _, screen in
-            guard capture.status == .ready else { return }
-            capture.setRunning(screen == .none && !showingTakes)
-        }
-        // The attempts cover the camera too, and its feed would be competing with
-        // their videos for the same decoders and memory.
+        .overlay { RestMenu(timer: rest) }
+        // The rest card leaves the feed running behind it, as the effort card does:
+        // it is a card over a dimmed camera now, not a screen over a hidden one.
+        // The attempts still cover the camera completely, and its feed would be
+        // competing with their videos for the same decoders and memory.
         .onChange(of: showingTakes) { _, showing in
             guard capture.status == .ready else { return }
-            capture.setRunning(!showing && rest.screen == .none)
+            capture.setRunning(!showing)
         }
         .fullScreenCover(isPresented: $showingTakes) {
             SessionTakesView(session: session) { showingTakes = false }
@@ -87,9 +74,16 @@ struct SessionCameraView: View {
         }
         // The screen stays on for as long as the camera is up. This holds in Low Power
         // Mode too, which only shortens auto-lock and does not override it.
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+            #if DEBUG
+            print("[Camera] screen appeared \(Date().timeIntervalSince1970)")
+            #endif
+        }
         .onDisappear {
             chrome?.cameraBusy = false
+            // The card goes with the camera; the countdown carries on behind it.
+            rest.screen = .none
             UIApplication.shared.isIdleTimerDisabled = false
             capture.teardown()
         }
@@ -198,40 +192,42 @@ struct SessionCameraView: View {
         recording || isSaving || rating != nil || rest.screen != .none
     }
 
-    /// Along the viewfinder's foot as Camera lays it out: the last take, the shutter,
-    /// and the rest timer, each in a third of the width.
+    /// The shutter alone, centred on the viewfinder's foot. The rest timer lives in
+    /// the tab bar beside the camera tab, so the viewfinder carries one control.
     private var controls: some View {
-        // No shared glass container: it would melt the shutter's glass ring into the
-        // red disc inside it.
-        HStack(spacing: 0) {
-            takesButton
-                .frame(maxWidth: .infinity)
-                .opacity(recording ? 0 : 1)
-                .allowsHitTesting(!recording)
-            shutter
-            RestTimerPill(timer: rest)
-                .frame(maxWidth: .infinity)
-                .opacity(recording ? 0 : 1)
-                .allowsHitTesting(!recording)
+        ZStack {
+            if rest.isRunning && !recording && !isSaving {
+                restBubble.transition(.scale(scale: 0.8).combined(with: .opacity))
+            } else {
+                shutter.transition(.scale(scale: 0.8).combined(with: .opacity))
+            }
         }
-        .animation(.easeInOut(duration: 0.2), value: recording)
+        .animation(.bouncy(duration: 0.28), value: rest.isRunning)
     }
 
-    /// The last take, as Camera shows the last photo: tap it for every take this session.
-    private var takesButton: some View {
-        Button { showingTakes = true } label: {
-            ZStack {
-                Color.white.opacity(0.08)
-                if let last = session.liveAttempts.max(by: { $0.createdAt < $1.createdAt }),
-                   let image = VideoStore.thumbnail(for: last) {
-                    Image(uiImage: image).resizable().scaledToFill()
-                }
+    /// The shutter while a rest counts down: a glass bubble with the time left, yellow
+    /// once it runs over. Recording is blocked for the rest: tapping it opens the rest
+    /// card, where Cancel ends the rest and brings the shutter back.
+    private var restBubble: some View {
+        Button {
+            rest.screen = .running
+        } label: {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let left = rest.remaining(at: context.date)
+                Text(RestTimer.label(left))
+                    .font(.system(size: 28, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(left < 0 ? Color.yellow : .white)
+                    .contentTransition(.numericText(countsDown: true))
+                    .animation(.snappy, value: Int(left))
+                    .padding(.horizontal, 26)
+                    .frame(minWidth: 76, minHeight: 76)
+                    .glassEffect(.regular.interactive(), in: .capsule)
             }
-            .frame(width: 47, height: 47)
-            .clipShape(.circle)
+            .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
         }
-        .buttonStyle(.plain)
-        .disabled(goCount == 0)
+        .buttonStyle(ShutterButtonStyle())
+        .disabled(capture.status == .configuring || capture.status == .denied)
+        .accessibilityLabel("Rest running. Show timer")
     }
 
     private var goCount: Int { session.liveAttempts.count }
@@ -264,6 +260,11 @@ struct SessionCameraView: View {
                 modelContext.insert(attempt)
                 session.updatedAt = Date()
                 try? modelContext.save()
+                // A copy to the camera roll too, when the options menu says so.
+                if UserDefaults.standard.bool(forKey: PhotoLibraryExport.saveAllKey) {
+                    let video = VideoStore.directory.appendingPathComponent(result.video)
+                    Task { await PhotoLibraryExport.save(videoAt: video) }
+                }
                 PostHogSDK.shared.capture("attempt_recorded", properties: [
                     "attempt_count": session.attemptList.count,
                     "duration_seconds": Int(result.duration),
@@ -279,6 +280,15 @@ struct SessionCameraView: View {
         attempt.effortRaw = effort?.rawValue ?? Effort.unrated
         try? modelContext.save()
         rating = nil
+        autoRest()
+    }
+
+    /// The rest once the take is rated, after every recording. With a length set this
+    /// session, stopping the take already restarted it and the shutter's bubble shows
+    /// it — no card. Without one, the picker asks.
+    private func autoRest() {
+        guard rest.screen == .none, !rest.isRunning else { return }
+        rest.screen = .picking
     }
 
 }
@@ -350,12 +360,25 @@ struct SessionTakesView: View {
     private var grid: some View {
         ScrollView {
             recovery
+            // The section's name, as the recovery score's is: how many there are.
+            if !takes.isEmpty {
+                Text(takes.count == 1 ? "1 Attempt" : "\(takes.count) Attempts")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.dim)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 4)
+            }
             LazyVGrid(columns: columns, spacing: 2) {
                 ForEach(takes) { take in
                     Button { open = take } label: { tile(take) }
                         .buttonStyle(.plain)
                 }
             }
+            // In from the edges, level with the recovery score above it.
+            .padding(.horizontal, 16)
+            // Clear of the tab bar at the bottom, the same as Videos.
+            .padding(.bottom, 58)
         }
         .background(Color.black)
         // Pushed, like a session off the list: the system back swipe takes it away.
@@ -490,39 +513,7 @@ struct SessionTakesView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func tile(_ take: Attempt) -> some View {
-        Color.white.opacity(0.06)
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                if let image = VideoStore.thumbnail(for: take) {
-                    Image(uiImage: image).resizable().scaledToFill()
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                Text(take.videoDuration.clockString)
-                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.6), radius: 2)
-                    .padding(6)
-            }
-            .overlay(alignment: .bottomLeading) {
-                // The effort as a tag, as on the session list — dot and word.
-                if let effort = take.effort {
-                    HStack(spacing: 4) {
-                        Circle().fill(effort.color).frame(width: 6, height: 6)
-                        Text(effort.label)
-                    }
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.black.opacity(0.5), in: .capsule)
-                    .padding(5)
-                }
-            }
-            .clipped()
-            .contentShape(.rect)
-    }
+    private func tile(_ take: Attempt) -> some View { AttemptTile(take: take) }
 
     /// The session, its takes and their files in the app — the same as the old list's
     /// swipe-to-delete. The camera roll keeps its own copy of every take.
@@ -555,9 +546,15 @@ struct AttemptFeedView: View {
         let take: Attempt
         var startAt: TimeInterval? = nil
         let id: String
+        /// Read once when the feed is made, so a page far from view draws its poster
+        /// without touching the store.
+        var thumbnail: String?
     }
 
     let items: [Item]
+    /// Where each page sits, so finding the one in view is a lookup rather than a
+    /// walk down a few hundred pages — once per page, on every scroll.
+    private let indexByID: [String: Int]
     private var takes: [Attempt] { items.map(\.take) }
     let stopwatch: StopwatchModel
     var onRemove: (Attempt) -> Void
@@ -577,7 +574,9 @@ struct AttemptFeedView: View {
 
     init(takes: [Attempt], start: Attempt, stopwatch: StopwatchModel,
          onRemove: @escaping (Attempt) -> Void, onDone: @escaping () -> Void) {
-        self.init(items: takes.map { Item(take: $0, id: $0.id.uuidString) },
+        self.init(items: takes.map {
+                      Item(take: $0, id: $0.id.uuidString, thumbnail: $0.thumbnailFilename)
+                  },
                   start: start.id.uuidString, stopwatch: stopwatch,
                   onRemove: onRemove, onDone: onDone)
     }
@@ -585,6 +584,9 @@ struct AttemptFeedView: View {
     init(items: [Item], start: String, stopwatch: StopwatchModel,
          onRemove: @escaping (Attempt) -> Void, onDone: @escaping () -> Void) {
         self.items = items
+        var indexByID: [String: Int] = [:]
+        for (index, item) in items.enumerated() { indexByID[item.id] = index }
+        self.indexByID = indexByID
         self.stopwatch = stopwatch
         self.onRemove = onRemove
         self.onDone = onDone
@@ -592,20 +594,25 @@ struct AttemptFeedView: View {
     }
 
     private var currentIndex: Int? {
-        items.firstIndex { $0.id == current }
+        current.flatMap { indexByID[$0] }
     }
 
     var body: some View {
         feed.coversTabBar()
+            #if DEBUG
+            .onAppear { FeedTrace.mark("feed appeared at \(currentIndex.map(String.init) ?? "nil")") }
+            #endif
     }
 
     private var feed: some View {
         ZStack {
             ScrollViewReader { proxy in
+                // Worked out once per pass, not once per page.
+                let near = neighbourhood
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 0) {
                         ForEach(items) { item in
-                            page(item, proxy: proxy)
+                            page(item, near: near, proxy: proxy)
                         }
                     }
                     .scrollTargetLayout()
@@ -718,6 +725,9 @@ struct AttemptFeedView: View {
         .animation(.easeOut(duration: 0.2), value: showSaved)
         // Only the attempt in view plays.
         .onChange(of: current) { _, now in
+            #if DEBUG
+            FeedTrace.mark("current -> \(now.flatMap { indexByID[$0] }.map(String.init) ?? "nil")")
+            #endif
             players.pauseAll(except: now)
             players.release(except: neighbourhood)
         }
@@ -728,20 +738,19 @@ struct AttemptFeedView: View {
     /// the sheet's own drag both move the insets, and a page sized off them stops
     /// matching the paging.
     @ViewBuilder
-    private func page(_ item: Item, proxy: ScrollViewProxy) -> some View {
+    private func page(_ item: Item, near: Set<String>, proxy: ScrollViewProxy) -> some View {
         // Only the page in view and its neighbours get a player. Opened on the last of
         // a few hundred videos, the lazy stack lays out every page above it on the way
         // down, and a player made for each one was a few hundred players at once —
         // enough to stall the media server and leave the screen black.
-        if neighbourhood.contains(item.id) {
+        //
+        // And the rest are cheap: a poster fetched off the main thread, not read and
+        // decoded in place. Opened on the 500th video, the stack lays out the pages
+        // above it, and a disk read for each of those held the feed shut for seconds.
+        if near.contains(item.id) {
             livePage(item, proxy: proxy)
         } else {
-            Color.black
-                .overlay {
-                    if let image = VideoStore.thumbnail(for: item.take) {
-                        Image(uiImage: image).resizable().scaledToFill()
-                    }
-                }
+            FeedPoster(thumbnail: item.thumbnail)
                 .containerRelativeFrame([.horizontal, .vertical])
                 .clipped()
         }
@@ -795,6 +804,28 @@ struct AttemptFeedView: View {
             current = rest[min(index, rest.count - 1)].id
         }
         onRemove(take)
+    }
+}
+
+/// A page away from view: its poster, filled to the page, loaded off the main thread.
+private struct FeedPoster: View {
+    let thumbnail: String?
+    @State private var image: UIImage?
+
+    init(thumbnail: String?) {
+        self.thumbnail = thumbnail
+        _image = State(initialValue: VideoStore.cachedThumbnail(named: thumbnail))
+    }
+
+    var body: some View {
+        Color.black
+            .overlay {
+                if let image { Image(uiImage: image).resizable().scaledToFill() }
+            }
+            .task(id: thumbnail) {
+                guard image == nil else { return }
+                image = await VideoStore.loadThumbnail(named: thumbnail)
+            }
     }
 }
 
@@ -1098,3 +1129,50 @@ final class FeedPlayers {
 extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
+
+/// One attempt in a session's grid: the poster, its effort as a tag and its length,
+/// slightly rounded. Shared by the session page and Today on Sessions.
+struct AttemptTile: View {
+    let take: Attempt
+
+    var body: some View {
+        PosterTile(take: take)
+            .overlay(alignment: .bottomTrailing) {
+                Text(take.videoDuration.clockString)
+                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.6), radius: 2)
+                    .padding(6)
+            }
+            .overlay(alignment: .bottomLeading) {
+                // The effort as a tag, as on the session list — dot and word.
+                if let effort = take.effort {
+                    HStack(spacing: 4) {
+                        Circle().fill(effort.color).frame(width: 6, height: 6)
+                        Text(effort.label)
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.black.opacity(0.5), in: .capsule)
+                    .padding(5)
+                }
+            }
+            // Slightly rounded, as the grid sits in from the page edges.
+            .clipShape(.rect(cornerRadius: 6, style: .continuous))
+            .contentShape(.rect)
+    }
+}
+
+#if DEBUG
+/// DEBUG: timestamps for the feed opening, read off the console.
+enum FeedTrace {
+    nonisolated(unsafe) static var start: Date?
+    static func mark(_ what: String) {
+        let now = Date()
+        if start == nil || what == "open tapped" { start = now }
+        print(String(format: "[Feed] +%.0fms %@", now.timeIntervalSince(start!) * 1000, what))
+    }
+}
+#endif
