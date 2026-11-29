@@ -41,6 +41,18 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
     /// Raw device factor that reads as "1×". On a phone with an ultra-wide lens the
     /// virtual device starts at the widest lens, so 1× sits at the first switch-over point.
     private var baseZoomFactor: CGFloat = 1
+    /// Set by `teardown()`, so an interruption that ends later can't mark a stopped camera ready.
+    private var isTornDown = false
+    private var sessionObservers: [NSObjectProtocol] = []
+
+    override init() {
+        super.init()
+        observeSession()
+    }
+
+    deinit {
+        sessionObservers.forEach(NotificationCenter.default.removeObserver)
+    }
 
     // MARK: Setup
 
@@ -186,9 +198,50 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
 
     func teardown() {
         ticker?.cancel()
+        isTornDown = true
+        cameraStopped()
         sessionQueue.async {
             if self.session.isRunning { self.session.stopRunning() }
         }
+    }
+
+    /// An interruption (a call, another app taking the camera) or a runtime error stops
+    /// the session without `teardown()`, so `status` has to follow it here.
+    private func observeSession() {
+        let center = NotificationCenter.default
+        sessionObservers = [
+            center.addObserver(forName: AVCaptureSession.wasInterruptedNotification,
+                               object: session, queue: .main) { [weak self] _ in
+                self?.cameraStopped()
+            },
+            center.addObserver(forName: AVCaptureSession.interruptionEndedNotification,
+                               object: session, queue: .main) { [weak self] _ in
+                self?.cameraResumed()
+            },
+            center.addObserver(forName: AVCaptureSession.runtimeErrorNotification,
+                               object: session, queue: .main) { [weak self] note in
+                guard let self else { return }
+                self.cameraStopped()
+                // A media services reset is the one runtime error Apple says to recover from by restarting.
+                guard !self.isTornDown,
+                      (note.userInfo?[AVCaptureSessionErrorKey] as? AVError)?.code == .mediaServicesWereReset
+                else { return }
+                self.sessionQueue.async {
+                    self.session.startRunning()
+                    guard self.session.isRunning else { return }
+                    DispatchQueue.main.async { self.cameraResumed() }
+                }
+            },
+        ]
+    }
+
+    /// Only a recording in flight is left alone: the output finishes it and the delegate settles `status`.
+    private func cameraStopped() {
+        if status == .ready { status = .configuring }
+    }
+
+    private func cameraResumed() {
+        if !isTornDown, status == .configuring { status = .ready }
     }
 
     // MARK: Recording
@@ -213,6 +266,19 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("attempt-\(UUID().uuidString).mov")
         sessionQueue.async {
+            // `status` can lag the session; recording without a live video connection
+            // throws an Objective-C exception that ends the app.
+            let connection = self.output.connection(with: .video)
+            guard self.session.isRunning, !self.session.isInterrupted,
+                  connection?.isActive == true, connection?.isEnabled == true else {
+                DispatchQueue.main.async {
+                    self.ticker?.cancel()
+                    self.startedAt = nil
+                    self.elapsed = 0
+                    if self.status == .recording { self.status = .ready }
+                }
+                return
+            }
             self.output.startRecording(to: url, recordingDelegate: self)
         }
     }
