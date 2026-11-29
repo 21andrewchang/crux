@@ -1,5 +1,6 @@
 import CoreText
 import AVFoundation
+import AVKit
 import PostHog
 import SwiftData
 import SwiftUI
@@ -43,6 +44,11 @@ struct SessionCameraView: View {
             )
         }
         .overlay { RestMenu(timer: rest) }
+        // The volume buttons (and Camera Control) take a shot while the camera runs,
+        // and stop changing the volume while they do.
+        .onCameraCaptureEvent { event in
+            if event.phase == .ended { hardwareShutter() }
+        }
         // The rest card leaves the feed running behind it, as the effort card does:
         // it is a card over a dimmed camera now, not a screen over a hidden one.
         // The attempts still cover the camera completely, and its feed would be
@@ -157,16 +163,7 @@ struct SessionCameraView: View {
 
     private var shutter: some View {
         let inner: CGFloat = recording ? 32 : 64
-        return Button {
-            if recording {
-                isSaving = true
-                capture.stopRecording()
-            } else {
-                logRest()
-                rest.stopForTake()
-                capture.startRecording()
-            }
-        } label: {
+        return Button(action: pressShutter) {
             ZStack {
                 Color.clear
                     .frame(width: 76, height: 76)
@@ -283,6 +280,32 @@ struct SessionCameraView: View {
         autoRest()
     }
 
+    /// What the shutter does: stop a take that is rolling, start one that isn't.
+    private func pressShutter() {
+        if recording {
+            isSaving = true
+            capture.stopRecording()
+        } else {
+            logRest()
+            rest.stopForTake()
+            capture.startRecording()
+        }
+    }
+
+    /// A press of the side buttons — volume up or down, or Camera Control — is the
+    /// shutter, as in Camera. The same rules as the on-screen one: nothing while a
+    /// card is up or a take is saving, and during a rest it opens the rest instead of
+    /// recording, as the bubble does.
+    private func hardwareShutter() {
+        guard !isSaving, rating == nil, rest.screen == .none,
+              capture.status == .ready || capture.status == .recording else { return }
+        if rest.isRunning && !recording {
+            rest.screen = .running
+        } else {
+            pressShutter()
+        }
+    }
+
     /// The rest once the take is rated, after every recording. With a length set this
     /// session, stopping the take already restarted it and the shutter's bubble shows
     /// it — no card. Without one, the picker asks.
@@ -302,6 +325,8 @@ struct SessionTakesView: View {
     var onClose: (() -> Void)? = nil
 
     @State private var open: Attempt?
+    /// The attempt a firm press asked to delete, waiting on the confirmation.
+    @State private var pendingDelete: Attempt?
     @State private var isConfirmingDelete = false
     /// How tall the check-in answers came out; the score is sized to match.
     @State private var breakdownHeight: CGFloat = 72
@@ -373,6 +398,13 @@ struct SessionTakesView: View {
                 ForEach(takes) { take in
                     Button { open = take } label: { tile(take) }
                         .buttonStyle(.plain)
+                        // A firm press (or a long one) offers Delete, as Photos does.
+                        .contextMenu {
+                            Button("Save to Photos", systemImage: "square.and.arrow.down") {
+                                if let url = take.videoURL { Task { await PhotoLibraryExport.save(videoAt: url) } }
+                            }
+                            Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = take }
+                        }
                 }
             }
             // In from the edges, level with the recovery score above it.
@@ -381,6 +413,18 @@ struct SessionTakesView: View {
             .padding(.bottom, 58)
         }
         .background(Color.black)
+        .alert("Delete this attempt?", isPresented: Binding(
+            get: { pendingDelete != nil },
+            set: { if !$0 { pendingDelete = nil } }
+        )) {
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+            Button("Delete", role: .destructive) {
+                if let take = pendingDelete { remove(take) }
+                pendingDelete = nil
+            }
+        } message: {
+            Text("The video and every clip on it leave the note.")
+        }
         // Pushed, like a session off the list: the system back swipe takes it away.
         .navigationDestination(item: $open) { take in
             AttemptFeedView(
@@ -429,7 +473,7 @@ struct SessionTakesView: View {
                 Text("\(score)")
                     .font(.system(size: size, weight: .heavy))
                     .tracking(-2)
-                    .foregroundStyle(verdict.band.tint)
+                    .foregroundStyle(Readiness.color(for: score, verdict: verdict))
                     // A 100 has to fit beside the breakdown too: it gives up height
                     // before the answers give up their words.
                     .lineLimit(1)
@@ -566,6 +610,11 @@ struct AttemptFeedView: View {
     /// A finger held on a side edge: the video runs at double speed.
     @State private var isFast = false
     @State private var isConfirmingDelete = false
+    /// The effort card for the attempt in view, opened from the bar's effort button.
+    @State private var isPickingEffort = false
+    /// The note the last page's bar was showing, handed to the next page so its bar
+    /// starts from that size and changes by the difference.
+    @State private var lastNote: (stamp: TimeInterval, words: String)?
     /// Bumped by a double tap on the video; the attempt in view drops a bookmark.
     @State private var bookmarkRequest = 0
     @State private var exportFailed = false
@@ -601,6 +650,19 @@ struct AttemptFeedView: View {
         feed.coversTabBar()
             #if DEBUG
             .onAppear { FeedTrace.mark("feed appeared at \(currentIndex.map(String.init) ?? "nil")") }
+            .task {
+                // `-stressFeed`: page from here to the top, one video every 250 ms.
+                guard StressProbe.on("-stressFeed"), let from = currentIndex else { return }
+                StressProbe.mark("feed-start")
+                for index in stride(from: from, through: 0, by: -1) {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard !Task.isCancelled else { return }
+                    current = items[index].id
+                    if index % 25 == 0 { StressProbe.mark("feed-\(index)") }
+                }
+                try? await Task.sleep(for: .seconds(3))
+                StressProbe.mark("feed-done")
+            }
             #endif
     }
 
@@ -643,6 +705,8 @@ struct AttemptFeedView: View {
                     sharedPlayer: players.player(for: item),
                     showsVideo: false,
                     usesNavigationBar: true,
+                    carriedNote: lastNote,
+                    onShownNote: { lastNote = $0 },
                     stopwatch: stopwatch,
                     actions: AttemptActions(
                         onRetake: { remove(take, at: index) },
@@ -652,6 +716,7 @@ struct AttemptFeedView: View {
                 )
                 // A fresh HUD per attempt, so its clock and notes are that attempt's.
                 .id(item.id)
+
                 // Two fingers on the video clear everything off it.
                 .opacity(isZooming ? 0 : 1)
                 .allowsHitTesting(!isZooming)
@@ -681,6 +746,17 @@ struct AttemptFeedView: View {
         // page: built once, the button stays put instead of morphing into itself.
         .toolbar {
             if !isZooming {
+            // The effort of the attempt in view, then the menu — both the feed's own,
+            // so they sit in this order and don't rebuild as the pages go by.
+            if let index = currentIndex {
+                ToolbarItem(placement: .topBarTrailing) {
+                    EffortButton(effort: items[index].take.effort, style: .bar) {
+                        isPickingEffort = true
+                    }
+                }
+                // Its own piece of glass, apart from the menu.
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("Save to Photos", systemImage: "square.and.arrow.down") {
@@ -696,6 +772,18 @@ struct AttemptFeedView: View {
             }
             }
         }
+        // Always mounted, so the ground and the card arrive on their own beats.
+        .overlay {
+            EffortMenu(
+                isPresented: isPickingEffort,
+                selection: currentIndex.flatMap { items[$0].take.effort },
+                onPick: { effort in
+                    if let index = currentIndex { items[index].take.effort = effort }
+                    isPickingEffort = false
+                },
+                onDismiss: { isPickingEffort = false }
+            )
+        }
         .alert("Delete this attempt?", isPresented: $isConfirmingDelete) {
             Button("Cancel", role: .cancel) { }
             Button("Delete", role: .destructive, action: removeCurrent)
@@ -708,6 +796,8 @@ struct AttemptFeedView: View {
             Text("Crux needs permission to add to Photos. You can allow it in Settings.")
         }
         .sensoryFeedback(.success, trigger: exportCount)
+        // A double tap on the video drops a bookmark: felt, as well as seen.
+        .sensoryFeedback(.impact(weight: .medium), trigger: bookmarkRequest)
         .overlay(alignment: .top) {
             if showSaved {
                 Text("Saved to Photos")

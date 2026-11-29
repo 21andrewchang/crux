@@ -2,13 +2,14 @@ import PostHog
 import SwiftData
 import SwiftUI
 
-/// The app's three places, one bar along the bottom of every one of them.
+/// The app's four places, one bar along the bottom of every one of them.
 enum AppTab: CaseIterable {
-    case sessions, videos, camera
+    case sessions, bookmarks, videos, camera
 
     var title: String {
         switch self {
         case .sessions: "Sessions"
+        case .bookmarks: "Bookmarks"
         case .videos: "Library"
         case .camera: "Camera"
         }
@@ -23,9 +24,20 @@ enum AppTab: CaseIterable {
         }
     }
 
+    /// The icon's point size. The bookmark is a tall glyph that fills its whole box,
+    /// so at the others' size it reads a size up; it is drawn a step smaller to match
+    /// them by eye.
+    var symbolSize: CGFloat {
+        switch self {
+        case .bookmarks: 20
+        default: 23
+        }
+    }
+
     var symbol: String {
         switch self {
         case .sessions: "calendar"
+        case .bookmarks: "bookmark"
         case .videos: "square.grid.2x2"
         case .camera: "camera"
         }
@@ -125,7 +137,7 @@ private struct AppearanceHook: UIViewControllerRepresentable {
     }
 }
 
-/// v3's front door: the three tabs, and the day's check-in over them on the first open
+/// v3's front door: the four tabs, and the day's check-in over them on the first open
 /// of a new day.
 struct HomeView: View {
     @Environment(\.modelContext) private var modelContext
@@ -149,6 +161,10 @@ struct HomeView: View {
             // capture session is never running behind another tab.
             if visited.contains(.sessions) {
                 SessionsList(sessions: sessions).shown(tab == .sessions)
+            }
+            if visited.contains(.bookmarks) {
+                NavigationStack { BookmarksView(sessions: sessions, isActive: tab == .bookmarks) }
+                    .shown(tab == .bookmarks)
             }
             if visited.contains(.videos) {
                 VideosTab(sessions: sessions, isActive: tab == .videos).shown(tab == .videos)
@@ -205,7 +221,7 @@ struct HomeView: View {
                 tab = .videos
             }
             if ProcessInfo.processInfo.arguments.contains("-openVideos") { tab = .videos }
-            if ProcessInfo.processInfo.arguments.contains("-openBookmarks") { tab = .videos }
+            if ProcessInfo.processInfo.arguments.contains("-openBookmarks") { tab = .bookmarks }
             if ProcessInfo.processInfo.arguments.contains("-seedDemo") {
                 DemoSeed.populateIfEmpty(modelContext)
             }
@@ -218,7 +234,7 @@ struct HomeView: View {
             ForEach(AppTab.allCases, id: \.self) { item in
                 Button { tab = item } label: {
                     Image(systemName: tab == item ? item.selectedSymbol : item.symbol)
-                        .font(.system(size: 23, weight: .semibold))
+                        .font(.system(size: item.symbolSize, weight: .semibold))
                         .foregroundStyle(tab == item ? Color.white : Color.dim)
                         // Swapped outright: no symbol cross-fade, no colour fade.
                         .contentTransition(.identity)
@@ -234,7 +250,7 @@ struct HomeView: View {
         // Plain glass: interactive glass bounces the whole bar on every tap.
         .glassEffect(.regular, in: .capsule)
         .padding(.top, 20)
-        .padding(.bottom, -2)
+        .padding(.bottom, -8)
         .frame(maxWidth: .infinity)
         // No fade behind the bar, but its strip still takes the touch, so a tap that
         // misses a button lands here and not on whatever is under it.
@@ -283,6 +299,8 @@ struct SessionsList: View {
     let sessions: [ClimbSession]
     /// The attempt of today's opened from its grid, in the attempt feed.
     @State private var openTake: Attempt?
+    /// The attempt a firm press asked to delete, waiting on the confirmation.
+    @State private var pendingDelete: Attempt?
     /// Today's session, opened by tapping its section.
     @State private var openSession: ClimbSession?
     @State private var stopwatch = StopwatchModel()
@@ -328,6 +346,13 @@ struct SessionsList: View {
                         .listRowBackground(Color.black)
                         .listRowSeparator(.hidden)
                 }
+                // The same clearance under the last row as Library and Bookmarks, so
+                // the list ends above the tab bar rather than under it.
+                Color.clear
+                    .frame(height: 58)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.black)
+                    .listRowSeparator(.hidden)
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -335,6 +360,18 @@ struct SessionsList: View {
             // Plain black under the status bar: no scroll-edge softening here.
             .scrollEdgeEffectHidden(true, for: .top)
             .toolbar(.hidden, for: .navigationBar)
+            .alert("Delete this attempt?", isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            )) {
+                Button("Cancel", role: .cancel) { pendingDelete = nil }
+                Button("Delete", role: .destructive) {
+                    if let take = pendingDelete { removeToday(take) }
+                    pendingDelete = nil
+                }
+            } message: {
+                Text("The video and every clip on it leave the note.")
+            }
             .navigationDestination(for: ClimbSession.self) { session in
                 SessionTakesView(session: session)
             }
@@ -384,8 +421,8 @@ struct SessionsList: View {
             LoadDashboard(sessions: sessions)
                 // Straight on the black page, no card: its edges on the page margin
                 // like Today's grid and the rows.
-                // Tight underneath: the sessions follow straight on from it.
-                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 18, trailing: 16))
+                // Room underneath, so it reads as its own block before Today.
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 44, trailing: 16))
                 .listRowBackground(Color.black)
                 .listRowSeparator(.hidden)
     }
@@ -422,6 +459,13 @@ struct SessionsList: View {
                             ForEach(shown) { take in
                                 Button { openTake = take } label: { AttemptTile(take: take) }
                                     .buttonStyle(.plain)
+                                    // A firm press (or a long one) offers Delete, as Photos does.
+                                    .contextMenu {
+                                        Button("Save to Photos", systemImage: "square.and.arrow.down") {
+                                            if let url = take.videoURL { Task { await PhotoLibraryExport.save(videoAt: url) } }
+                                        }
+                                        Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = take }
+                                    }
                             }
                             if capped, let next = takes.dropLast(5).last {
                                 Button { openSession = today } label: {
@@ -584,7 +628,7 @@ struct SessionTags: View {
                 tag {
                     Image(systemName: "bolt.heart.fill")
                         .font(.system(size: 11))
-                        .foregroundStyle(verdict.band.tint)
+                        .foregroundStyle(Readiness.color(for: score, verdict: verdict))
                     Text("\(score)")
                 }
             }
@@ -682,25 +726,16 @@ struct OptionsMenu: View {
         .transition(.scale(scale: 0.9).combined(with: .opacity))
     }
 
+    /// The title alone, as on the effort card: a tap outside the card closes it.
     private var header: some View {
-        HStack {
-            Text("Options")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(.white)
-            Spacer(minLength: 0)
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(.white.opacity(0.14)))
-                    .contentShape(.circle)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.leading, 22)
-        .padding(.trailing, 18)
-        .padding(.bottom, 12)
+        Text("Options")
+            .font(.system(size: 18, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 22)
+            .padding(.trailing, 18)
+            .frame(minHeight: 34)
+            .padding(.bottom, 12)
     }
 
     private func row(_ title: String, isOn: Binding<Bool>) -> some View {

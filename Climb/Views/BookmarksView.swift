@@ -1,8 +1,7 @@
 import SwiftData
 import SwiftUI
 
-/// Every bookmark across every session in one grid, shown in the Videos tab when its
-/// bookmark button is on, oldest at the top and newest at
+/// Every bookmark across every session in one grid, its own tab beside Library, oldest at the top and newest at
 /// the bottom, opening scrolled to the bottom — the same as Videos.
 ///
 /// A bookmark is a note line on an attempt that opens with a clock ("0:12 fell here",
@@ -11,8 +10,7 @@ import SwiftUI
 struct BookmarksView: View {
     @Environment(\.modelContext) private var modelContext
     let sessions: [ClimbSession]
-    @Binding var bookmarks: Bool
-    /// Whether the bookmarks are what the Library tab is showing — when to look again.
+    /// Whether the Bookmarks tab is the one showing — when to look again.
     var isActive = true
 
     /// Read off the store once per load, as Library's tiles are: scrolling never
@@ -27,6 +25,8 @@ struct BookmarksView: View {
         let attempt: Attempt
         let ordinal: Int
         let start: TimeInterval
+        /// Where the clip ends, for a note that marks out a stretch; nil for a moment.
+        var end: TimeInterval? = nil
         let text: String
         var thumbnail: String? = nil
         var id: String { "\(attempt.id)-\(start)" }
@@ -52,6 +52,7 @@ struct BookmarksView: View {
     }
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
+    private static let end = "end"
 
     var body: some View {
         let marks = loaded
@@ -63,11 +64,21 @@ struct BookmarksView: View {
                     ForEach(marks) { mark in
                         Button { opened = mark } label: { tile(mark) }
                             .buttonStyle(.plain)
+                            // A firm press offers the clip itself, not the whole attempt.
+                            .contextMenu {
+                                Button("Save to Photos", systemImage: "square.and.arrow.down") {
+                                    saveClip(mark)
+                                }
+                            }
                             .id(mark.id)
                     }
                 }
                 // Clear of the tab bar, the same as Videos.
-                .padding(.bottom, 58)
+                // An empty strip with an id, so the first scroll lands at the true end,
+                // clearance and all, not on the last row's lower edge.
+                Color.clear
+                    .frame(height: 58)
+                    .id(Self.end)
             }
             .defaultScrollAnchor(.bottom)
             .onChange(of: marks.last?.id) { _, last in
@@ -76,9 +87,9 @@ struct BookmarksView: View {
                 guard !settled, let last else { return }
                 settled = true
                 Task {
-                    proxy.scrollTo(last, anchor: .bottom)
+                    proxy.scrollTo(Self.end, anchor: .bottom)
                     try? await Task.sleep(for: .milliseconds(50))
-                    proxy.scrollTo(last, anchor: .bottom)
+                    proxy.scrollTo(Self.end, anchor: .bottom)
                 }
             }
         }
@@ -94,9 +105,7 @@ struct BookmarksView: View {
         }
         // The title floats over the grid, which scrolls under it, as in Photos.
         .safeAreaBar(edge: .top) {
-            LibraryTitle(title: "Bookmarks", count: marks.count, noun: "Bookmark") {
-                BookmarksToggle(on: $bookmarks)
-            }
+            LibraryTitle(title: "Bookmarks", count: marks.count, noun: "Bookmark")
         }
         .toolbar(.hidden, for: .navigationBar)
         // The standard attempt feed, one page per bookmark: back swipe to leave,
@@ -122,6 +131,21 @@ struct BookmarksView: View {
         try? modelContext.save()
         reload()
         if loaded.isEmpty { opened = nil }
+    }
+
+    /// The bookmark's stretch of video, saved to Photos on its own. A note that marks
+    /// a single moment saves a few seconds around it.
+    private func saveClip(_ mark: Bookmark) {
+        guard let url = mark.attempt.videoURL else { return }
+        let duration = mark.attempt.videoDuration
+        let from: TimeInterval, to: TimeInterval
+        if let end = mark.end, end > mark.start {
+            (from, to) = (mark.start, end)
+        } else {
+            (from, to) = (max(0, mark.start - 2), mark.start + 3)
+        }
+        let upper = duration > 0 ? min(to, duration) : to
+        Task { await PhotoLibraryExport.saveClip(videoAt: url, from: from, to: upper) }
     }
 
     private func reload() {
@@ -169,7 +193,8 @@ struct BookmarksView: View {
             let rest = ns.substring(from: match.range.upperBound)
                 .trimmingCharacters(in: .whitespaces)
             return Bookmark(attempt: attempt, ordinal: ordinal,
-                            start: NoteTimestamp.seconds(from: token), text: rest)
+                            start: NoteTimestamp.seconds(from: token),
+                            end: NoteTimestamp.end(from: token), text: rest)
         }
     }
 }

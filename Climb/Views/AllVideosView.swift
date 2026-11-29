@@ -7,7 +7,6 @@ import SwiftUI
 struct AllVideosView: View {
     @Environment(\.modelContext) private var modelContext
     let sessions: [ClimbSession]
-    @Binding var bookmarks: Bool
     /// Whether the Library tab is the one showing. The tab stays alive behind the
     /// others, so this, not `onAppear`, is what says it is time to look again.
     var isActive = true
@@ -24,11 +23,14 @@ struct AllVideosView: View {
 
     @State private var items: [Item] = []
     @State private var opened: Attempt?
+    /// The attempt a firm press asked to delete, waiting on the confirmation.
+    @State private var pendingDelete: Attempt?
     @State private var stopwatch = StopwatchModel()
     /// Only on first opening: coming back from a video keeps where you were.
     @State private var settled = false
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
+    private static let end = "end"
 
     var body: some View {
         // No `scrollPosition` binding: it writes back as the grid moves, and every
@@ -40,12 +42,23 @@ struct AllVideosView: View {
                     ForEach(items) { item in
                         Button { opened = item.take } label: { tile(item) }
                             .buttonStyle(.plain)
+                            // A firm press (or a long one) offers Delete, as Photos does.
+                            .contextMenu {
+                                Button("Save to Photos", systemImage: "square.and.arrow.down") {
+                                    if let url = item.take.videoURL { Task { await PhotoLibraryExport.save(videoAt: url) } }
+                                }
+                                Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = item.take }
+                            }
                             .id(item.id)
                     }
                 }
                 // Clear of the tab bar: scrolling to the bottom edge does not count the
                 // bar's inset, so the last row would otherwise sit under it.
-                .padding(.bottom, 58)
+                // An empty strip with an id, so the first scroll lands at the true end,
+                // clearance and all, not on the last row's lower edge.
+                Color.clear
+                    .frame(height: 58)
+                    .id(Self.end)
             }
             .defaultScrollAnchor(.bottom)
             .onChange(of: items.last?.id) { _, last in
@@ -60,9 +73,12 @@ struct AllVideosView: View {
                 }
                 #endif
                 Task {
-                    proxy.scrollTo(last, anchor: .bottom)
+                    proxy.scrollTo(Self.end, anchor: .bottom)
                     try? await Task.sleep(for: .milliseconds(50))
-                    proxy.scrollTo(last, anchor: .bottom)
+                    proxy.scrollTo(Self.end, anchor: .bottom)
+                    #if DEBUG
+                    await stress(proxy)
+                    #endif
                 }
             }
         }
@@ -78,11 +94,21 @@ struct AllVideosView: View {
         }
         // The title floats over the grid, which scrolls under it, as in Photos.
         .safeAreaBar(edge: .top) {
-            LibraryTitle(title: "Library", count: items.count, noun: "Video") {
-                BookmarksToggle(on: $bookmarks)
-            }
+            LibraryTitle(title: "Library", count: items.count, noun: "Video")
         }
         .toolbar(.hidden, for: .navigationBar)
+        .alert("Delete this attempt?", isPresented: Binding(
+            get: { pendingDelete != nil },
+            set: { if !$0 { pendingDelete = nil } }
+        )) {
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+            Button("Delete", role: .destructive) {
+                if let take = pendingDelete { remove(take) }
+                pendingDelete = nil
+            }
+        } message: {
+            Text("The video and every clip on it leave the note.")
+        }
         .navigationDestination(item: $opened) { take in
             AttemptFeedView(
                 takes: items.map(\.take),
@@ -95,6 +121,38 @@ struct AllVideosView: View {
             .navigationBarTitleDisplayMode(.inline)
         }
     }
+
+    #if DEBUG
+    /// `-stressGrid` scrolls the whole grid up and back down a row at a time;
+    /// `-stressOpenClose` opens the feed on a spread of videos and backs out of each.
+    private func stress(_ proxy: ScrollViewProxy) async {
+        if StressProbe.on("-stressGrid") {
+            StressProbe.mark("grid-start")
+            let rows = stride(from: items.count - 1, through: 0, by: -3).map { items[$0].id }
+            for pass in [rows, rows.reversed()] {
+                for (n, id) in pass.enumerated() {
+                    try? await Task.sleep(for: .milliseconds(40))
+                    proxy.scrollTo(id, anchor: .center)
+                    if n % 40 == 0 { StressProbe.mark("grid-\(n)") }
+                }
+            }
+            try? await Task.sleep(for: .seconds(3))
+            StressProbe.mark("grid-done")
+        }
+        if StressProbe.on("-stressOpenClose") {
+            StressProbe.mark("oc-start")
+            for n in 0..<60 {
+                opened = items[(n * 37) % items.count].take
+                try? await Task.sleep(for: .milliseconds(1500))
+                opened = nil
+                try? await Task.sleep(for: .milliseconds(700))
+                if n % 10 == 9 { StressProbe.mark("oc-\(n + 1)") }
+            }
+            try? await Task.sleep(for: .seconds(3))
+            StressProbe.mark("oc-done")
+        }
+    }
+    #endif
 
     /// Every live attempt, oldest first, with what its tile needs.
     private func reload() {
@@ -172,58 +230,13 @@ extension LibraryTitle where Accessory == EmptyView {
     }
 }
 
-/// Videos' one switch: swaps the grid of every video for the grid of bookmarks and
-/// back. Filled while bookmarks are showing.
-struct BookmarksToggle: View {
-    @Binding var on: Bool
-
-    var body: some View {
-        Button { on.toggle() } label: {
-            Image(systemName: on ? "bookmark.fill" : "bookmark")
-                .font(.system(size: 17, weight: .semibold))
-                .contentTransition(.identity)
-                .frame(width: 44, height: 44)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .sensoryFeedback(.selection, trigger: on)
-        .accessibilityLabel(on ? "Show all videos" : "Show bookmarks")
-    }
-}
-
-/// The Videos tab: every video, or with the bookmark button on, every bookmark. Both
-/// grids stay alive once seen, so flipping back keeps each one's scroll position.
+/// The Library tab: every video, in its own navigation stack.
 struct VideosTab: View {
     let sessions: [ClimbSession]
     var isActive = true
-    @State private var bookmarks = false
-    @State private var seenBookmarks = false
 
     var body: some View {
-        ZStack {
-            NavigationStack {
-                AllVideosView(sessions: sessions, bookmarks: $bookmarks,
-                              isActive: isActive && !bookmarks)
-            }
-                .opacity(bookmarks ? 0 : 1)
-                .allowsHitTesting(!bookmarks)
-                .accessibilityHidden(bookmarks)
-            if seenBookmarks {
-                NavigationStack {
-                    BookmarksView(sessions: sessions, bookmarks: $bookmarks,
-                                  isActive: isActive && bookmarks)
-                }
-                    .opacity(bookmarks ? 1 : 0)
-                    .allowsHitTesting(bookmarks)
-                    .accessibilityHidden(!bookmarks)
-            }
-        }
-        .onChange(of: bookmarks, initial: true) { _, now in if now { seenBookmarks = true } }
-        #if DEBUG
-        .task {
-            if ProcessInfo.processInfo.arguments.contains("-openBookmarks") { bookmarks = true }
-        }
-        #endif
+        NavigationStack { AllVideosView(sessions: sessions, isActive: isActive) }
     }
 }
 

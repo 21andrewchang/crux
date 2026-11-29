@@ -1,3 +1,4 @@
+import AVFoundation
 import Photos
 
 /// Copies an attempt's video out to the camera roll, when asked from its menu — or
@@ -24,6 +25,32 @@ enum PhotoLibraryExport {
             // rather than moving the file out from under the attempt.
             options.shouldMoveFile = false
             request.addResource(with: .video, fileURL: url, options: options)
+        }) != nil
+    }
+
+    /// Saves just the stretch `from`–`to` of the video at `url` to Photos — a
+    /// bookmark's clip rather than the whole attempt. Cut to the frame (re-encoded, not
+    /// passed through, which would snap to the nearest keyframe), written to a
+    /// temporary file, handed to Photos, and the temporary file removed.
+    @discardableResult
+    static func saveClip(videoAt url: URL, from start: TimeInterval, to end: TimeInterval) async -> Bool {
+        guard end > start, await requestAddAccess() else { return false }
+        let asset = AVURLAsset(url: url)
+        guard let session = AVAssetExportSession(asset: asset,
+                                                 presetName: AVAssetExportPresetHighestQuality)
+        else { return false }
+        session.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
+                                        end: CMTime(seconds: end, preferredTimescale: 600))
+        let out = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathExtension("mov")
+        defer { try? FileManager.default.removeItem(at: out) }
+        do {
+            try await session.export(to: out, as: .mov)
+        } catch {
+            return false
+        }
+        return (try? await PHPhotoLibrary.shared().performChanges {
+            PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: out, options: nil)
         }) != nil
     }
 

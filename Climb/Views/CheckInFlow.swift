@@ -191,7 +191,7 @@ struct CheckInFlow: View {
                 Text("\(value)")
                     .font(.system(size: 96, weight: .heavy))
                     .tracking(-2)
-                    .foregroundStyle(verdict.band.tint)
+                    .foregroundStyle(Readiness.color(for: value, verdict: verdict))
                     .contentTransition(.numericText())
 
                 Text(verdict.headline)

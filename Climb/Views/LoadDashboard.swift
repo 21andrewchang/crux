@@ -108,7 +108,7 @@ struct LoadDashboard: View {
                 cell(label: "Recovery") {
                     Image(systemName: "bolt.heart.fill")
                         .font(.system(size: 15))
-                        .foregroundStyle(recovery.map { CheckIn.band(for: $0).tint } ?? Color.dim)
+                        .foregroundStyle(recovery.map { Readiness.color(for: $0) } ?? Color.dim)
                     Text(recovery.map(String.init) ?? "—")
                 }
                 cell(label: "Limiter", wide: true) {

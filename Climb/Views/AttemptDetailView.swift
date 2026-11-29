@@ -41,6 +41,9 @@ struct AttemptDetailView: View {
     /// Pushed in the feed: the system bar carries back and the menu, so the back
     /// swipe is the system's own.
     var usesNavigationBar = false
+    /// Passed through to the player: see `AttemptPlayerView.carriedNote`.
+    var carriedNote: (stamp: TimeInterval, words: String)? = nil
+    var onShownNote: ((stamp: TimeInterval, words: String)?) -> Void = { _ in }
     /// The app's one rest clock, shown here as it is in the note's bar — a go just
     /// recorded starts it, and the page it opens onto is where you sit out the rest.
     var stopwatch: StopwatchModel
@@ -69,7 +72,9 @@ struct AttemptDetailView: View {
             sharedPlayer: sharedPlayer,
             showsVideo: showsVideo,
             controller: controller,
-            controlsInBar: usesNavigationBar
+            controlsInBar: usesNavigationBar,
+            carriedNote: carriedNote,
+            onShownNote: onShownNote
         ) {
             controls
         }
@@ -90,16 +95,6 @@ struct AttemptDetailView: View {
                 // intention beside it says whether that was the thing you were after.
                 if !focus.isEmpty {
                     FocusBanner(text: focus)
-                }
-            }
-        }
-        .toolbar {
-            if usesNavigationBar {
-                // Its own piece of glass, apart from the menu. The feed's menu is laid
-                // down first, so the gap goes between it and this.
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                ToolbarItem(placement: .topBarTrailing) {
-                    EffortButton(effort: attempt.effort, style: .bar) { isPickingEffort = true }
                 }
             }
         }
@@ -165,8 +160,8 @@ struct AttemptDetailView: View {
     }
 
     /// Effort at the leading edge. v3 keeps rest on the camera, not here.
-    /// In the feed it goes up into the top bar as its own item, and the rail keeps the
-    /// bookmark alone.
+    /// In the feed the effort button is the feed's own, in the top bar (see
+    /// `AttemptFeedView`), and the rail keeps the bookmark alone.
     @ViewBuilder private var controls: some View {
         if usesNavigationBar {
             EmptyView()

@@ -85,6 +85,22 @@ enum DemoSeed {
                 }
             }
         }
+        // `-seedVideos`: every attempt without a video gets a hard link to
+        // `Attempts/stress.mov` (copied in from outside), so the feed, the player and
+        // the filmstrip run against real decodes rather than posters alone.
+        if ProcessInfo.processInfo.arguments.contains("-seedVideos") {
+            let source = VideoStore.directory.appendingPathComponent("stress.mov")
+            if FileManager.default.fileExists(atPath: source.path) {
+                for attempt in sessions.flatMap(\.liveAttempts) where attempt.videoFilename == nil {
+                    let name = "\(attempt.id.uuidString).mov"
+                    let target = VideoStore.directory.appendingPathComponent(name)
+                    if !FileManager.default.fileExists(atPath: target.path) {
+                        try? FileManager.default.linkItem(at: source, to: target)
+                    }
+                    attempt.videoFilename = name
+                }
+            }
+        }
         try? context.save()
     }
 

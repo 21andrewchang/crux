@@ -1078,7 +1078,7 @@ struct Recovery {
     /// an absent month in green would be the page's brightest lie.
     var tint: Color {
         guard let average else { return Color.paper.opacity(0.25) }
-        return CheckIn.band(for: average).tint
+        return Readiness.color(for: average)
     }
 
     static func measure(_ sessions: [ClimbSession],

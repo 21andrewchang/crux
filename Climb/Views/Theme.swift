@@ -189,6 +189,36 @@ enum Readiness {
     /// outright — tape's green is a mint, cooler and well clear of this.
     static let high = Color(red: 0.341, green: 0.831, blue: 0.392)
 
+    /// A score as one colour on a smooth ramp: red at the bottom, through orange and
+    /// yellow, to green at the top — so a 62 and a 68 read as neighbours rather than
+    /// as two different bands. The stops sit where the bands change, so the ramp and
+    /// the verdicts still agree about where a day turns.
+    static func color(for score: Int) -> Color {
+        let stops: [(at: Double, r: Double, g: Double, b: Double)] = [
+            (0,   1.000, 0.271, 0.227),   // low red
+            (35,  1.000, 0.478, 0.180),   // orange
+            (55,  1.000, 0.780, 0.200),   // warm yellow
+            (72,  0.600, 0.820, 0.260),   // yellow-green
+            (100, 0.341, 0.831, 0.392),   // high green
+        ]
+        let x = min(max(Double(score), 0), 100)
+        guard let upper = stops.firstIndex(where: { $0.at >= x }), upper > 0 else {
+            let first = stops[0]
+            return Color(red: first.r, green: first.g, blue: first.b)
+        }
+        let a = stops[upper - 1], b = stops[upper]
+        let t = (x - a.at) / (b.at - a.at)
+        return Color(red: a.r + (b.r - a.r) * t,
+                     green: a.g + (b.g - a.g) * t,
+                     blue: a.b + (b.b - a.b) * t)
+    }
+
+    /// The colour a check-in is drawn in: its score on the ramp, except that the one
+    /// answer that outranks the average — fingers — keeps it red whatever the score.
+    static func color(for score: Int, verdict: CheckIn.Verdict) -> Color {
+        verdict.band == .rest ? low : color(for: score)
+    }
+
     static let uiLow = UIColor(low)
     static let uiDipping = UIColor(dipping)
     static let uiFading = UIColor(fading)

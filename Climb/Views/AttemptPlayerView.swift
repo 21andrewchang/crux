@@ -40,6 +40,13 @@ struct AttemptPlayerView<Footer: View>: View {
     /// right edge, just over the playbar, the way a vertical video feed carries its
     /// actions; the bottom keeps only the playbar.
     var controlsInBar = false
+    /// The note the previous page's bar was showing. Each page of the feed builds its
+    /// own bar, so a new page starts on this one — the same box, the same size — and
+    /// then animates to its own note: the height changes by the difference and the
+    /// words swap, and nothing else on the bar moves.
+    var carriedNote: (stamp: TimeInterval, words: String)? = nil
+    /// Told whenever the note on the bar changes, so the feed can carry it on.
+    var onShownNote: ((stamp: TimeInterval, words: String)?) -> Void = { _ in }
     /// Extra controls under the playbar row — the review screen's Finish button.
     @ViewBuilder var footer: Footer
 
@@ -55,6 +62,9 @@ struct AttemptPlayerView<Footer: View>: View {
     /// The notes field only exists while you're writing: the pencil button conjures it
     /// focused, and it leaves with the keyboard, committing what it held.
     @State private var isEditingNotes = false
+    /// Bumped by a double tap on this view's own video, for its haptic. The feed's
+    /// double taps are felt by the feed.
+    @State private var doubleTapBookmarks = 0
     @State private var draft = ""
     /// Which line of `notes` the draft is editing; nil when it's a fresh note.
     @State private var editingLineIndex: Int?
@@ -72,6 +82,11 @@ struct AttemptPlayerView<Footer: View>: View {
     /// Where the clip being watched ends. Set only while a tapped note line is
     /// playing itself out; the playhead stops there and it clears.
     @State private var watchedClipEnd: TimeInterval?
+    /// The note the row above the bar is showing. Follows `passingNote`, but lets go a
+    /// beat late: crossing the gap between two bookmarks, the box stays up and simply
+    /// becomes the next note's size, rather than folding to nothing and growing again.
+    @State private var shownNote: (stamp: TimeInterval, words: String)?
+    @State private var shownNoteRelease: Task<Void, Never>?
     /// One height, always — compact, and the box is cut to fit it. This box is the
     /// bottom safe-area inset, and every version of growing it, however the growth
     /// was paid for, ended up moving the bar row under the thumb.
@@ -113,7 +128,11 @@ struct AttemptPlayerView<Footer: View>: View {
                 // the keyboard goes first, leaving the note open over a video you
                 // can finally see, and the next tap lets the clip go.
                 // Two taps drop a bookmark at the frame on screen.
-                .onTapGesture(count: 2) { if !isEditingNotes { startNote() } }
+                .onTapGesture(count: 2) {
+                    guard !isEditingNotes else { return }
+                    doubleTapBookmarks += 1
+                    startNote()
+                }
                 .onTapGesture(perform: stepOutOfNote)
                 // While typing, a swipe on the video belongs to the keyboard, not
                 // the sheet: claiming the pan here is what parks the sheet, and the
@@ -134,6 +153,7 @@ struct AttemptPlayerView<Footer: View>: View {
             Button("Delete", role: .destructive, action: deleteShownNote)
         }
         .safeAreaInset(edge: .bottom) { bottomBox }
+        .sensoryFeedback(.impact(weight: .medium), trigger: doubleTapBookmarks)
 
         // The lift above is the one that counts; the automatic one would stack on top
         // of it, and it only ever moved half the box anyway.
@@ -165,10 +185,37 @@ struct AttemptPlayerView<Footer: View>: View {
             if !focused, isEditingNotes { commitDraft(closing: false) }
         }
         .onReceive(player.publisher(for: \.timeControlStatus)) { isPlaying = $0 == .playing }
-        .onAppear { controller?.onCommit = { commitDraft() } }
+        .onAppear {
+            controller?.onCommit = { commitDraft() }
+            // Opened on a bookmark — every page of the Bookmarks feed is — the note is
+            // up from the first frame, already its size. Swiping from one bookmark to
+            // the next then swaps the words rather than folding the box away and
+            // growing it again once the clip catches up.
+            if let startAt, !isEditingNotes,
+               let span = noteSpans.last(where: { startAt >= $0.from && startAt <= $0.to }) {
+                currentTime = startAt
+                let own = (stamp: span.stamp, words: span.words)
+                var quiet = Transaction()
+                quiet.disablesAnimations = true
+                if let carried = carriedNote {
+                    // Start as the last page left off, then grow or shrink to this one.
+                    withTransaction(quiet) { shownNote = carried }
+                    DispatchQueue.main.async {
+                        withAnimation(.smooth(duration: 0.3)) { shownNote = own }
+                    }
+                } else {
+                    withTransaction(quiet) { shownNote = own }
+                }
+            }
+        }
         // The sheet can be flung away with the keyboard still up, skipping the focus
         // change that normally commits; this is the backstop.
-        .onDisappear { commitDraft() }
+        .onDisappear {
+            commitDraft()
+            // The closure captures this view's state, which holds the controller:
+            // left in place it is a cycle, and every attempt opened leaked one.
+            controller?.onCommit = {}
+        }
         .task { await loadVideo() }
         .onChange(of: isActive) { _, active in
             if active { player.play() } else { player.pause() }
@@ -211,7 +258,23 @@ struct AttemptPlayerView<Footer: View>: View {
         // The read-only pop-up answers to playback, not the keyboard, so it keeps
         // the softer morph; animating on the stamp (not the ticking clock) means
         // one move per note, in and out.
-        .animation(.smooth(duration: 0.3), value: passingNote?.stamp)
+        .animation(.smooth(duration: 0.3), value: shownNote?.stamp)
+        .onChange(of: shownNote.map { "\($0.stamp)\u{1}\($0.words)" }) { _, _ in
+            onShownNote(shownNote)
+        }
+        .onChange(of: passingNote.map { "\($0.stamp)\u{1}\($0.words)" }, initial: true) { _, _ in
+            if let note = passingNote {
+                shownNoteRelease?.cancel()
+                shownNote = note
+            } else if shownNote != nil {
+                shownNoteRelease?.cancel()
+                shownNoteRelease = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    guard !Task.isCancelled else { return }
+                    shownNote = nil
+                }
+            }
+        }
     }
 
     /// Loading the video, and watching it play. Runs for as long as the screen is up:
@@ -427,7 +490,7 @@ struct AttemptPlayerView<Footer: View>: View {
         VStack(spacing: 8) {
             if isEditingNotes {
                 noteRow
-            } else if let passing = passingNote {
+            } else if let passing = shownNote {
                 passingNoteRow(passing)
             }
 
@@ -475,16 +538,23 @@ struct AttemptPlayerView<Footer: View>: View {
 
     /// The note playback is passing: a clip's words are on screen for exactly the
     /// stretch the clip covers, which is the whole point of having marked it out.
-    /// Playback only — scrubbing across bookmarks would make the row flap — and the
-    /// editing row, when open, owns the slot.
+    /// The editing row, when open, owns the slot.
+    ///
+    /// Playing, paused or scrubbing, the playhead inside a note's stretch shows it:
+    /// a clip opened from Bookmarks plays to its end and stops there with its words
+    /// still up, and dragging the scrubber over a bookmark brings that bookmark's
+    /// note up under the thumb.
     private var passingNote: (stamp: TimeInterval, words: String)? {
-        guard isPlaying, !isEditingNotes else { return nil }
+        guard !isEditingNotes else { return nil }
         let spans = noteSpans
         // Windows can overlap when notes sit close; the later note takes over from the
-        // one still lingering.
-        if let active = spans.last(where: { currentTime >= $0.from && currentTime <= $0.to }) {
+        // one still lingering. A hair of slack at the end: a clip stops on the first
+        // frame past it.
+        let slack = isPlaying ? 0 : 0.15
+        if let active = spans.last(where: { currentTime >= $0.from && currentTime <= $0.to + slack }) {
             return (active.stamp, active.words)
         }
+        guard isPlaying else { return nil }
         // Between two notes that all but touch, the row holds what it was saying
         // rather than folding away and opening again a few frames later. The words
         // change; the box doesn't move.
@@ -516,11 +586,12 @@ struct AttemptPlayerView<Footer: View>: View {
     /// while playback passes the note. Not focusable: it's a caption, not a field.
     private func passingNoteRow(_ note: (stamp: TimeInterval, words: String)) -> some View {
         HStack(spacing: 10) {
-            Text(NoteTimestamp.display(for: note.stamp))
-                .font(.body)
-                .foregroundStyle(.secondary)
+            // The words alone: the bookmark on the strip already says where it is.
+            // They swap in place and the box resizes by the difference.
             Text(note.words)
                 .lineLimit(3)
+                // Swapped outright, no fade: only the box's height animates.
+                .contentTransition(.identity)
             Spacer(minLength: 0)
         }
     }
@@ -890,3 +961,4 @@ final class PlayerLayerView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 }
+
