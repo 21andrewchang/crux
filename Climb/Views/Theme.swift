@@ -46,6 +46,9 @@ extension Color {
     /// screen needs — text glares and a filled button reads as a light source rather
     /// than as a surface.
     static let paper = Color(white: 0.92)
+    /// Sessions' section headings, Today and This Month: a step above `dim`, well
+    /// below the page title.
+    static let sectionHeading = Color(white: 0.66)
 
     /// Kept while call sites move over; `raise` is the one to use.
     static let surface = Color.white.opacity(0.07)

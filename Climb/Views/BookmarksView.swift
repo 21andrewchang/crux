@@ -15,6 +15,8 @@ struct BookmarksView: View {
 
     /// Read off the store once per load, as Library's tiles are: scrolling never
     /// fetches, faults or parses a note.
+    /// Set by any save while away; read without redrawing anything.
+    @State private var stale = StaleFlag()
     @State private var loaded: [Bookmark] = []
     @State private var opened: Bookmark?
     @State private var stopwatch = StopwatchModel()
@@ -67,7 +69,7 @@ struct BookmarksView: View {
                             // A firm press offers the clip itself, not the whole attempt.
                             .contextMenu {
                                 Button("Save to Photos", systemImage: "square.and.arrow.down") {
-                                    saveClip(mark)
+                                    Self.saveClip(mark)
                                 }
                             }
                             .id(mark.id)
@@ -94,7 +96,14 @@ struct BookmarksView: View {
             }
         }
         .onAppear(perform: reload)
-        .onChange(of: isActive) { _, active in if active { reload() } }
+        // Rebuilt on coming back only if something was saved meanwhile: rebuilding
+        // every time cost a beat on landing, and flicking through the tabs caught on it.
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
+            stale.value = true
+        }
+        .onChange(of: isActive) { _, active in
+            if active, stale.value { reload() }
+        }
         .background(Color.black)
         .overlay {
             if marks.isEmpty {
@@ -135,7 +144,7 @@ struct BookmarksView: View {
 
     /// The bookmark's stretch of video, saved to Photos on its own. A note that marks
     /// a single moment saves a few seconds around it.
-    private func saveClip(_ mark: Bookmark) {
+    static func saveClip(_ mark: Bookmark) {
         guard let url = mark.attempt.videoURL else { return }
         let duration = mark.attempt.videoDuration
         let from: TimeInterval, to: TimeInterval
@@ -149,6 +158,7 @@ struct BookmarksView: View {
     }
 
     private func reload() {
+        stale.value = false
         loaded = marks.map { mark in
             var mark = mark
             mark.thumbnail = mark.attempt.thumbnailFilename
@@ -157,7 +167,13 @@ struct BookmarksView: View {
     }
 
     private func tile(_ mark: Bookmark) -> some View {
-        PosterTile(thumbnail: mark.thumbnail)
+        Self.tile(thumbnail: mark.thumbnail, text: mark.text)
+    }
+
+    /// A bookmark's tile: the attempt's poster, the bookmark in the corner and the
+    /// note's words along the bottom. Library draws these inline after each video.
+    static func tile(thumbnail: String?, text: String) -> some View {
+        PosterTile(thumbnail: thumbnail)
             // Marked as a bookmark in the corner; the clock is left out, since the
             // feed opens playing from it anyway.
             .overlay(alignment: .topLeading) {
@@ -168,8 +184,8 @@ struct BookmarksView: View {
                     .padding(6)
             }
             .overlay(alignment: .bottomLeading) {
-                if !mark.text.isEmpty {
-                    Text(mark.text)
+                if !text.isEmpty {
+                    Text(text)
                         .font(.system(size: 12, weight: .medium))
                         .lineLimit(2)
                         .foregroundStyle(.white)

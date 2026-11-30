@@ -77,6 +77,12 @@ struct EffortMenu: View {
     /// be takeable back, and there is nowhere else to take it back from.
     var onPick: (Effort?) -> Void
     var onDismiss: () -> Void
+    /// Keeps the ground down with the card gone — on the camera, for the rest card that
+    /// follows, so the page stays dark between the two instead of flashing.
+    var holdsGround = false
+    /// Off, the ground goes the instant it is let go: for when something else puts
+    /// its own dim down in the same moment (the tutorial's next hint).
+    var fadesOut = true
 
     /// How long the page takes to go down — slower than the card's arrival on purpose.
     private static let dim: TimeInterval = 0.1
@@ -105,11 +111,16 @@ struct EffortMenu: View {
     /// Down to nearly black, but not all the way: the attempt stays visible behind the
     /// question being asked about it.
     private var scrim: some View {
-        Color.black.opacity(isPresented ? 0.72 : 0)
+        Color.black.opacity(isPresented || holdsGround ? 0.72 : 0)
             .ignoresSafeArea()
             .contentShape(.rect)
             .onTapGesture(perform: onDismiss)
-            .animation(.easeInOut(duration: Self.dim), value: isPresented)
+            // Inside the animation below, so it has the last word: transactions run
+            // from the outside in.
+            .transaction(value: isPresented || holdsGround) { t in
+                if !fadesOut, !(isPresented || holdsGround) { t.animation = nil }
+            }
+            .animation(.easeInOut(duration: Self.dim), value: isPresented || holdsGround)
     }
 
     private var card: some View {

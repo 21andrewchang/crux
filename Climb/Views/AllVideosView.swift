@@ -3,7 +3,9 @@ import SwiftUI
 
 /// Every attempt's video across every session in one grid, oldest at the top and the
 /// newest at the bottom, opening scrolled to the bottom — the camera roll's order.
-/// Tapping one opens the attempt feed there, with every video after it a swipe away.
+/// Each video is followed by its bookmarks, in the order of their clocks, then the
+/// next video. Tapping a tile opens the feed there, in the same order: a bookmark's
+/// page opens on its moment, as the old Bookmarks tab's did.
 struct AllVideosView: View {
     @Environment(\.modelContext) private var modelContext
     let sessions: [ClimbSession]
@@ -15,14 +17,23 @@ struct AllVideosView: View {
     /// then never touches SwiftData: no fetch, no fault, no note parsed per frame —
     /// which, with 500 attempts, is what made the grid stutter.
     struct Item: Identifiable {
-        let id: UUID
+        let id: String
         let take: Attempt
         let thumbnail: String?
-        let bookmarks: Int
+        /// Set for a bookmark's tile: the note line and the moment it marks.
+        var mark: BookmarksView.Bookmark? = nil
     }
 
+    /// Set by any save while away; read without redrawing anything.
+    @State private var stale = StaleFlag()
     @State private var items: [Item] = []
-    @State private var opened: Attempt?
+    /// The tile tapped, by id: the feed opens on it.
+    @State private var opened: String?
+    /// The first-run tutorial: opening a video is one step, coming back out the last.
+    @AppStorage(Tutorial.key) private var tutorialStep = 0
+    @Environment(TabChrome.self) private var chrome: TabChrome?
+    /// The newest attempt's own tile, not one of its bookmarks.
+    private var newestVideoID: String? { items.last { $0.mark == nil }?.id }
     /// The attempt a firm press asked to delete, waiting on the confirmation.
     @State private var pendingDelete: Attempt?
     @State private var stopwatch = StopwatchModel()
@@ -40,16 +51,27 @@ struct AllVideosView: View {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 2) {
                     ForEach(items) { item in
-                        Button { opened = item.take } label: { tile(item) }
+                        Button { opened = item.id } label: { tile(item) }
                             .buttonStyle(.plain)
                             // A firm press (or a long one) offers Delete, as Photos does.
+                            // On a bookmark it saves the clip, not the whole attempt.
                             .contextMenu {
-                                Button("Save to Photos", systemImage: "square.and.arrow.down") {
-                                    if let url = item.take.videoURL { Task { await PhotoLibraryExport.save(videoAt: url) } }
+                                if let mark = item.mark {
+                                    Button("Save to Photos", systemImage: "square.and.arrow.down") {
+                                        BookmarksView.saveClip(mark)
+                                    }
+                                } else {
+                                    Button("Save to Photos", systemImage: "square.and.arrow.down") {
+                                        if let url = item.take.videoURL { Task { await PhotoLibraryExport.save(videoAt: url) } }
+                                    }
+                                    Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = item.take }
                                 }
-                                Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = item.take }
                             }
                             .id(item.id)
+                            // The tutorial's "Tap Your Video" leaves the newest video lit.
+                            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+                                if tutorialStep == 4, item.id == newestVideoID { chrome?.spotlight = frame }
+                            }
                     }
                 }
                 // Clear of the tab bar: scrolling to the bottom edge does not count the
@@ -61,6 +83,9 @@ struct AllVideosView: View {
                     .id(Self.end)
             }
             .defaultScrollAnchor(.bottom)
+            // But a grid shorter than the screen sits at the top, first video first,
+            // rather than sinking to the bottom with the anchor.
+            .defaultScrollAnchor(.top, for: .alignment)
             .onChange(of: items.last?.id) { _, last in
                 // A lazy grid only guesses the height of rows it has not drawn, so the
                 // anchor alone stops short of the end. Once, go to the true bottom.
@@ -69,7 +94,7 @@ struct AllVideosView: View {
                 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("-openLastVideo") {
                     FeedTrace.mark("open tapped")
-                    opened = items.last?.take
+                    opened = items.last?.id
                 }
                 #endif
                 Task {
@@ -82,8 +107,21 @@ struct AllVideosView: View {
                 }
             }
         }
+        .onChange(of: opened) { _, now in
+            if now != nil, tutorialStep == 4 { tutorialStep = 5; chrome?.spotlight = .zero }
+            if now == nil, tutorialStep == 7 { tutorialStep = 8 }
+            // Backed out before bookmarking: back to picking the video.
+            if now == nil, (5...6).contains(tutorialStep) { tutorialStep = 4 }
+        }
         .onAppear(perform: reload)
-        .onChange(of: isActive) { _, active in if active { reload() } }
+        // Rebuilt on coming back only if something was saved meanwhile: rebuilding
+        // every time cost a beat on landing, and flicking through the tabs caught on it.
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
+            stale.value = true
+        }
+        .onChange(of: isActive) { _, active in
+            if active, stale.value { reload() }
+        }
         .background(Color.black)
         .overlay {
             if items.isEmpty {
@@ -94,7 +132,7 @@ struct AllVideosView: View {
         }
         // The title floats over the grid, which scrolls under it, as in Photos.
         .safeAreaBar(edge: .top) {
-            LibraryTitle(title: "Library", count: items.count, noun: "Video")
+            LibraryTitle(title: "Library", count: videoCount, noun: "Video")
         }
         .toolbar(.hidden, for: .navigationBar)
         .alert("Delete this attempt?", isPresented: Binding(
@@ -109,10 +147,13 @@ struct AllVideosView: View {
         } message: {
             Text("The video and every clip on it leave the note.")
         }
-        .navigationDestination(item: $opened) { take in
+        .navigationDestination(item: $opened) { id in
             AttemptFeedView(
-                takes: items.map(\.take),
-                start: take,
+                items: items.map {
+                    AttemptFeedView.Item(take: $0.take, startAt: $0.mark?.start, id: $0.id,
+                                         thumbnail: $0.thumbnail)
+                },
+                start: id,
                 stopwatch: stopwatch,
                 onRemove: remove,
                 onDone: { opened = nil }
@@ -142,7 +183,7 @@ struct AllVideosView: View {
         if StressProbe.on("-stressOpenClose") {
             StressProbe.mark("oc-start")
             for n in 0..<60 {
-                opened = items[(n * 37) % items.count].take
+                opened = items[(n * 37) % items.count].id
                 try? await Task.sleep(for: .milliseconds(1500))
                 opened = nil
                 try? await Task.sleep(for: .milliseconds(700))
@@ -154,14 +195,24 @@ struct AllVideosView: View {
     }
     #endif
 
-    /// Every live attempt, oldest first, with what its tile needs.
+    @State private var videoCount = 0
+
+    /// Every live attempt, oldest first, each followed by its bookmarks, with what
+    /// their tiles need.
     private func reload() {
-        items = sessions.flatMap(\.liveAttempts)
-            .sorted { $0.createdAt < $1.createdAt }
-            .map { take in
-                Item(id: take.id, take: take, thumbnail: take.thumbnailFilename,
-                     bookmarks: BookmarksView.bookmarks(in: take, ordinal: 0).count)
+        stale.value = false
+        let takes = sessions.flatMap(\.liveAttempts).sorted { $0.createdAt < $1.createdAt }
+        var list: [Item] = []
+        list.reserveCapacity(takes.count)
+        for take in takes {
+            let poster = take.thumbnailFilename
+            list.append(Item(id: take.id.uuidString, take: take, thumbnail: poster))
+            for mark in BookmarksView.bookmarks(in: take, ordinal: 0).sorted(by: { $0.start < $1.start }) {
+                list.append(Item(id: mark.id, take: take, thumbnail: poster, mark: mark))
             }
+        }
+        items = list
+        videoCount = takes.count
     }
 
     private func remove(_ take: Attempt) {
@@ -171,24 +222,14 @@ struct AllVideosView: View {
         if items.isEmpty { opened = nil }
     }
 
-    /// The poster, with the attempt's bookmark count in the corner when it has any —
-    /// marked the same way as the Bookmarks grid's tiles.
-    private func tile(_ item: Item) -> some View {
-        PosterTile(thumbnail: item.thumbnail)
-            .overlay(alignment: .bottomTrailing) {
-                if item.bookmarks > 0 {
-                    HStack(spacing: 3) {
-                        Image(systemName: "bookmark.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color.bookmark)
-                        Text("\(item.bookmarks)")
-                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(.white)
-                    }
-                    .shadow(color: .black.opacity(0.6), radius: 2)
-                    .padding(6)
-                }
-            }
+    /// A video's poster, or a bookmark's: the same poster marked as a bookmark in the
+    /// corner, with its note along the bottom.
+    @ViewBuilder private func tile(_ item: Item) -> some View {
+        if let mark = item.mark {
+            BookmarksView.tile(thumbnail: item.thumbnail, text: mark.text)
+        } else {
+            PosterTile(thumbnail: item.thumbnail)
+        }
     }
 }
 
@@ -236,7 +277,7 @@ struct VideosTab: View {
     var isActive = true
 
     var body: some View {
-        NavigationStack { AllVideosView(sessions: sessions, isActive: isActive) }
+        NavigationStack { AllVideosView(sessions: sessions, isActive: isActive).tabRoot(.videos) }
     }
 }
 
@@ -270,4 +311,9 @@ struct PosterTile: View {
                 image = await VideoStore.loadThumbnail(named: thumbnail)
             }
     }
+}
+
+/// A flag that can change without redrawing the view that holds it.
+final class StaleFlag {
+    var value = false
 }

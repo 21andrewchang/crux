@@ -16,6 +16,8 @@ struct SessionCameraView: View {
     /// Owned by Home, so a rest keeps counting while another tab is up.
     let rest: RestTimer
     @Environment(TabChrome.self) private var chrome: TabChrome?
+    /// The first-run tutorial: its record step ends with the first take.
+    @AppStorage(Tutorial.key) private var tutorialStep = 0
 
     /// The take waiting on its rating. The menu is up whenever this is set.
     @State private var rating: Attempt?
@@ -35,15 +37,28 @@ struct SessionCameraView: View {
         .background(Color.black.ignoresSafeArea())
         // The tab bar steps aside mid-take and while anything is up over the camera.
         .onChange(of: busy, initial: true) { _, busy in chrome?.cameraBusy = busy }
+        .onChange(of: recording) { was, now in
+            if was, !now, tutorialStep == 1 { tutorialStep = 2 }
+        }
         .overlay {
             EffortMenu(
                 isPresented: rating != nil,
                 selection: rating?.effort,
                 onPick: { rate($0) },
-                onDismiss: { rating = nil; autoRest() }
+                onDismiss: { rating = nil; autoRest() },
+                // One ground for both cards: effort hands straight to rest, and
+                // the page stays dark between them.
+                holdsGround: rest.screen != .none,
+                // In the tutorial the swipe hint's dim lands as the rest card goes;
+                // fading this out under it doubled the dark for a beat, a blink.
+                // Step 3 too: the step turns over in the same update the card goes.
+                fadesOut: !(2...3).contains(tutorialStep)
             )
         }
-        .overlay { RestMenu(timer: rest) }
+        .overlay {
+            RestMenu(timer: rest, drawsGround: false,
+                     closesInstantly: (2...3).contains(tutorialStep))
+        }
         // The volume buttons (and Camera Control) take a shot while the camera runs,
         // and stop changing the volume while they do.
         .onCameraCaptureEvent { event in
@@ -113,7 +128,7 @@ struct SessionCameraView: View {
                     .font(.system(size: 15))
                     .foregroundStyle(Color.paper)
             case .configuring:
-                ProgressView().tint(.white)
+                EmptyView()
             }
 
             VStack(spacing: 0) {
@@ -181,6 +196,11 @@ struct SessionCameraView: View {
         .buttonStyle(ShutterButtonStyle())
         .disabled(isSaving || capture.status == .configuring || capture.status == .denied)
         .animation(.bouncy(duration: 0.28), value: capture.status)
+        // Where it is, for the tutorial's spotlight.
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+            chrome?.shutterFrame = frame
+        }
+        .onDisappear { chrome?.shutterFrame = .zero }
     }
 
     // MARK: Controls
@@ -252,28 +272,41 @@ struct SessionCameraView: View {
                 attempt.videoFilename = result.video
                 attempt.thumbnailFilename = result.thumbnail
                 attempt.videoDuration = result.duration
-                // Appended only: the inverse sets `attempt.session`.
-                session.attemptList.append(attempt)
-                modelContext.insert(attempt)
-                session.updatedAt = Date()
-                try? modelContext.save()
+                // The card first, the store after: a save redraws every tab behind
+                // it, and doing that while the card was springing in is what made it
+                // catch. A pick before then stores it on the spot (see `rate`).
+                isSaving = false
+                rating = attempt
+                Task {
+                    try? await Task.sleep(for: .milliseconds(450))
+                    store(attempt)
+                }
                 // A copy to the camera roll too, when the options menu says so.
                 if UserDefaults.standard.bool(forKey: PhotoLibraryExport.saveAllKey) {
                     let video = VideoStore.directory.appendingPathComponent(result.video)
                     Task { await PhotoLibraryExport.save(videoAt: video) }
                 }
                 PostHogSDK.shared.capture("attempt_recorded", properties: [
-                    "attempt_count": session.attemptList.count,
+                    "attempt_count": session.attemptList.count + (attempt.modelContext == nil ? 1 : 0),
                     "duration_seconds": Int(result.duration),
                 ])
-                isSaving = false
-                rating = attempt
             }
         }
     }
 
+    /// Into the session and the store, once.
+    private func store(_ attempt: Attempt) {
+        guard attempt.modelContext == nil else { return }
+        // Appended only: the inverse sets `attempt.session`.
+        session.attemptList.append(attempt)
+        modelContext.insert(attempt)
+        session.updatedAt = Date()
+        try? modelContext.save()
+    }
+
     private func rate(_ effort: Effort?) {
         guard let attempt = rating else { return }
+        store(attempt)
         attempt.effortRaw = effort?.rawValue ?? Effort.unrated
         try? modelContext.save()
         rating = nil
@@ -328,8 +361,6 @@ struct SessionTakesView: View {
     /// The attempt a firm press asked to delete, waiting on the confirmation.
     @State private var pendingDelete: Attempt?
     @State private var isConfirmingDelete = false
-    /// How tall the check-in answers came out; the score is sized to match.
-    @State private var breakdownHeight: CGFloat = 72
     @Environment(\.dismiss) private var dismiss
     @State private var stopwatch = StopwatchModel()
 
@@ -384,7 +415,7 @@ struct SessionTakesView: View {
 
     private var grid: some View {
         ScrollView {
-            recovery
+            RecoveryBreakdown(answers: session.checkIn)
             // The section's name, as the recovery score's is: how many there are.
             if !takes.isEmpty {
                 Text(takes.count == 1 ? "1 Attempt" : "\(takes.count) Attempts")
@@ -443,118 +474,6 @@ struct SessionTakesView: View {
                          ? session.createdAt.formatted(.dateTime.weekday(.wide).month().day())
                          : (takes.count == 1 ? "1 Attempt" : "\(takes.count) Attempts"))
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    /// The check-in over the attempts: the score big on the left, the five answers it
-    /// was made of on the right. Left out when the check-in was skipped.
-    @ViewBuilder
-    private var recovery: some View {
-        let answers = session.checkIn
-        if let real = session.readiness, let verdict = CheckIn.verdict(for: answers) {
-            let score = Self.forcedScore ?? real
-            // Sized so the digits stand exactly as tall as the two rows of answers:
-            // the rows are measured, and the point size is whatever puts the cap
-            // height there.
-            let capRatio = UIFont.systemFont(ofSize: 100, weight: .heavy).capHeight / 100
-            // A little under the rows' full height, so the number doesn't crowd them.
-            let size = max(40, breakdownHeight / capRatio * 0.85)
-            let digits = UIFont.systemFont(ofSize: size, weight: .heavy)
-            // The empty band a line keeps above its digits, trimmed off so the title
-            // sits as close to them as November does to its calendar.
-            let headroom = digits.ascender - digits.capHeight
-            // The digits' box carries empty headroom above them; the gap under the title
-            // is measured to the ink, not to the box.
-            VStack(alignment: .leading, spacing: 12 - headroom) {
-            // The section's name, in the dashboard month's size and step.
-            Text("Recovery Score")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.dim)
-            HStack(alignment: .center, spacing: 20) {
-                Text("\(score)")
-                    .font(.system(size: size, weight: .heavy))
-                    .tracking(-2)
-                    .foregroundStyle(Readiness.color(for: score, verdict: verdict))
-                    // A 100 has to fit beside the breakdown too: it gives up height
-                    // before the answers give up their words.
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    // Centred on the digits' own ink — halfway up the capitals — not on
-                    // the line box, whose headroom would sit them low. Scaled with the
-                    // text if a 100 has had to shrink.
-                    .alignmentGuide(VerticalAlignment.center) { d in
-                        let scale = d.height / digits.lineHeight
-                        return d[.firstTextBaseline] - digits.capHeight * scale / 2
-                    }
-                    // The digit's own side bearing, so its ink starts on the margin.
-                    .padding(.leading, -Self.leftBearing(of: "\(score)", in: digits))
-                // The answers in three columns beside the number.
-                let shown = CheckIn.fields.indices.filter {
-                    CheckIn.fields[$0].options.indices.contains(answers[$0])
-                }
-                let perColumn = max(1, (shown.count + 2) / 3)
-                HStack(alignment: .top, spacing: 6) {
-                    ForEach(0..<3, id: \.self) { column in
-                        answerColumn(Array(shown.dropFirst(column * perColumn).prefix(perColumn)),
-                                     answers: answers)
-                    }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { breakdownHeight = $0 }
-            }
-            // Centred across the page, so a wide 100 and a narrow 72 both sit balanced.
-            .frame(maxWidth: .infinity, alignment: .center)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 16)
-        }
-    }
-
-    /// DEBUG `-score <n>`: forces the number, to check the widest one fits.
-    private static var forcedScore: Int? {
-        #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        if let i = arguments.firstIndex(of: "-score") { return Int(arguments[safe: i + 1] ?? "") }
-        #endif
-        return nil
-    }
-
-    /// How far the first glyph's ink sits in from where the text starts.
-    static func leftBearing(of text: String, in font: UIFont) -> CGFloat {
-        guard let first = text.unicodeScalars.first else { return 0 }
-        var character = UniChar(first.value)
-        var glyph: CGGlyph = 0
-        guard CTFontGetGlyphsForCharacters(font, &character, &glyph, 1) else { return 0 }
-        var rect = CGRect.zero
-        CTFontGetBoundingRectsForGlyphs(font, .horizontal, &glyph, &rect, 1)
-        return max(0, rect.minX)
-    }
-
-    private func answerColumn(_ indices: [Int], answers: [Int]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(indices, id: \.self) { index in
-                let field = CheckIn.fields[index]
-                // The dashboard summary's pattern: mark and value, the name under.
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Image(systemName: field.icon)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.dim)
-                        // "Mid" here: five "Medium"s beside a 100 don't fit.
-                        Text(field.options[answers[index]] == "Medium" ? "Mid" : field.options[answers[index]])
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Color.paper)
-                    }
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    Text(field.title)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.dim)
-                        .lineLimit(1)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func tile(_ take: Attempt) -> some View { AttemptTile(take: take) }
@@ -751,6 +670,7 @@ struct AttemptFeedView: View {
             if let index = currentIndex {
                 ToolbarItem(placement: .topBarTrailing) {
                     EffortButton(effort: items[index].take.effort, style: .bar) {
+                        NotificationCenter.default.post(name: .closeAttemptNote, object: nil)
                         isPickingEffort = true
                     }
                 }
@@ -769,6 +689,10 @@ struct AttemptFeedView: View {
                 } label: {
                     Image(systemName: "ellipsis")
                 }
+                // Opening the menu closes an open note, in the same tap.
+                .simultaneousGesture(TapGesture().onEnded {
+                    NotificationCenter.default.post(name: .closeAttemptNote, object: nil)
+                })
             }
             }
         }
@@ -1266,3 +1190,138 @@ enum FeedTrace {
     }
 }
 #endif
+
+
+/// The check-in over a session: the score big on the left, the five answers it was
+/// made of in three columns on the right. On the session page, and on Today. Left out
+/// when the check-in was skipped.
+struct RecoveryBreakdown: View {
+    /// The check-in's answers: a session's, or today's before there is a session.
+    let answers: [Int]
+    /// The page margin it sits in; nothing where its row already has one.
+    var inset: CGFloat = 16
+    /// The "Recovery Score" label over it; left off on Today, whose heading says enough.
+    var showsTitle = true
+    /// Whether the digits are sized off the answers' measured height. Off inside a
+    /// list: there the measuring feeds back into the row's own height (the digits'
+    /// width moves the answers, which moves the height, which moves the digits) and
+    /// the list crashes in a layout loop. Off, the two rows' usual height stands in.
+    var measures = true
+    /// The answers' height, measured, so the score's digits can stand exactly as tall.
+    @State private var breakdownHeight: CGFloat = 76
+
+    /// The check-in over the attempts: the score big on the left, the five answers it
+    /// was made of on the right. Left out when the check-in was skipped.
+    var body: some View {
+        if let real = CheckIn.readiness(answers), let verdict = CheckIn.verdict(for: answers) {
+            let score = Self.forcedScore ?? real
+            // Sized so the digits stand exactly as tall as the two rows of answers:
+            // the rows are measured, and the point size is whatever puts the cap
+            // height there.
+            let capRatio = UIFont.systemFont(ofSize: 100, weight: .heavy).capHeight / 100
+            // A little under the rows' full height, so the number doesn't crowd them.
+            let size = max(40, breakdownHeight / capRatio * 0.85)
+            let digits = UIFont.systemFont(ofSize: size, weight: .heavy)
+            // The empty band a line keeps above its digits, trimmed off so the title
+            // sits as close to them as November does to its calendar.
+            let headroom = digits.ascender - digits.capHeight
+            // The digits' box carries empty headroom above them; the gap under the title
+            // is measured to the ink, not to the box.
+            VStack(alignment: .leading, spacing: 12 - headroom) {
+            // The section's name, in the dashboard month's size and step.
+            if showsTitle {
+                Text("Recovery Score")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.dim)
+            }
+            HStack(alignment: .center, spacing: 20) {
+                Text("\(score)")
+                    .font(.system(size: size, weight: .heavy))
+                    .tracking(-2)
+                    .foregroundStyle(Readiness.color(for: score, verdict: verdict))
+                    // A 100 has to fit beside the breakdown too: it gives up height
+                    // before the answers give up their words.
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    // Centred on the digits' own ink — halfway up the capitals — not on
+                    // the line box, whose headroom would sit them low. Scaled with the
+                    // text if a 100 has had to shrink.
+                    .alignmentGuide(VerticalAlignment.center) { d in
+                        let scale = d.height / digits.lineHeight
+                        return d[.firstTextBaseline] - digits.capHeight * scale / 2
+                    }
+                    // The digit's own side bearing, so its ink starts on the margin.
+                    .padding(.leading, -Self.leftBearing(of: "\(score)", in: digits))
+                // The answers in three columns beside the number.
+                let shown = CheckIn.fields.indices.filter {
+                    CheckIn.fields[$0].options.indices.contains(answers[$0])
+                }
+                let perColumn = max(1, (shown.count + 2) / 3)
+                HStack(alignment: .top, spacing: 6) {
+                    ForEach(0..<3, id: \.self) { column in
+                        answerColumn(Array(shown.dropFirst(column * perColumn).prefix(perColumn)),
+                                     answers: answers)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                    if measures { breakdownHeight = height }
+                }
+            }
+            // Centred across the page, so a wide 100 and a narrow 72 both sit balanced.
+            .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .padding(.horizontal, inset)
+            .padding(.top, inset > 0 ? 8 : 0)
+            .padding(.bottom, inset > 0 ? 16 : 0)
+        }
+    }
+
+    /// DEBUG `-score <n>`: forces the number, to check the widest one fits.
+    static var forcedScore: Int? {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if let i = arguments.firstIndex(of: "-score") { return Int(arguments[safe: i + 1] ?? "") }
+        #endif
+        return nil
+    }
+
+    /// How far the first glyph's ink sits in from where the text starts.
+    static func leftBearing(of text: String, in font: UIFont) -> CGFloat {
+        guard let first = text.unicodeScalars.first else { return 0 }
+        var character = UniChar(first.value)
+        var glyph: CGGlyph = 0
+        guard CTFontGetGlyphsForCharacters(font, &character, &glyph, 1) else { return 0 }
+        var rect = CGRect.zero
+        CTFontGetBoundingRectsForGlyphs(font, .horizontal, &glyph, &rect, 1)
+        return max(0, rect.minX)
+    }
+
+    private func answerColumn(_ indices: [Int], answers: [Int]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(indices, id: \.self) { index in
+                let field = CheckIn.fields[index]
+                // The dashboard summary's pattern: mark and value, the name under.
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Image(systemName: field.icon)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.dim)
+                        // "Mid" here: five "Medium"s beside a 100 don't fit.
+                        Text(field.options[answers[index]] == "Medium" ? "Mid" : field.options[answers[index]])
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Color.paper)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    Text(field.title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.dim)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+}

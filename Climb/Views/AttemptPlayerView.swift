@@ -9,6 +9,12 @@ final class AttemptPlayerController {
     func commitDraft() { onCommit() }
 }
 
+extension Notification.Name {
+    /// Posted by the feed's own buttons (effort, the menu): an open note closes as
+    /// they open, one tap doing both.
+    static let closeAttemptNote = Notification.Name("closeAttemptNote")
+}
+
 /// The attempt screen both flows share — review right after recording, and replay from
 /// the note: full-bleed muted video, the Photos-style playbar with a teal dot per note,
 /// and a pencil-summoned field that writes stamped notes, one line per note.
@@ -98,6 +104,15 @@ struct AttemptPlayerView<Footer: View>: View {
     /// box rides up together.
     @State private var keyboardLift: CGFloat = 0
     @FocusState private var notesFocused: Bool
+    @AppStorage(Tutorial.key) private var tutorialStep = 0
+    @Environment(TabChrome.self) private var chrome: TabChrome?
+
+    private var bandsDim: Bool {
+        // The shared flag alone, the same one HomeView's half reads: keyed to the
+        // step too, this half saw the step change first and went a frame early,
+        // leaving the video undimmed under a dimmed top bar.
+        isActive && (chrome?.tutorialBand ?? false)
+    }
 
     var body: some View {
         ZStack {
@@ -113,7 +128,7 @@ struct AttemptPlayerView<Footer: View>: View {
                 Color.clear
                     .contentShape(.rect)
                     .ignoresSafeArea()
-                    .onTapGesture { notesFocused = false }
+                    .onTapGesture { closeNote() }
                     .allowsHitTesting(notesFocused)
             }
             if showsVideo {
@@ -144,6 +159,33 @@ struct AttemptPlayerView<Footer: View>: View {
                     including: notesFocused ? .all : .subviews
                 )
             }
+            // The tutorial's video steps (bookmark, note): the dim over everything
+            // below the top bar is drawn here, under the bookmark button and the
+            // slider, so those two sit above it the whole time — never lit through a
+            // hole that has to chase them as the keyboard lifts them. HomeView dims
+            // the bar above `Tutorial.bandTop`.
+            if bandsDim {
+                GeometryReader { geometry in
+                    let top = Tutorial.bandTop - geometry.frame(in: .global).minY
+                    Color.black.opacity(0.7)
+                        .frame(height: max(0, geometry.size.height - top))
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .transition(.identity)
+            }
+        }
+        // Split once the page has settled (the zoom in drew the Library around it),
+        // and only on the page in view.
+        .task(id: isActive && Tutorial.bandSteps.contains(tutorialStep)) {
+            guard isActive else { return }
+            guard Tutorial.bandSteps.contains(tutorialStep) else {
+                chrome?.tutorialBand = false
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(600))
+            if !Task.isCancelled { chrome?.tutorialBand = true }
         }
         // A scrub is a horizontal drag with a bit of wobble in it, and the sheet
         // reads the wobble as a dismiss and takes the whole modal with it.
@@ -185,6 +227,9 @@ struct AttemptPlayerView<Footer: View>: View {
             if !focused, isEditingNotes { commitDraft(closing: false) }
         }
         .onReceive(player.publisher(for: \.timeControlStatus)) { isPlaying = $0 == .playing }
+        .onReceive(NotificationCenter.default.publisher(for: .closeAttemptNote)) { _ in
+            closeNote()
+        }
         .onAppear {
             controller?.onCommit = { commitDraft() }
             // Opened on a bookmark — every page of the Bookmarks feed is — the note is
@@ -211,6 +256,7 @@ struct AttemptPlayerView<Footer: View>: View {
         // The sheet can be flung away with the keyboard still up, skipping the focus
         // change that normally commits; this is the backstop.
         .onDisappear {
+            if isActive { chrome?.tutorialBand = false }
             commitDraft()
             // The closure captures this view's state, which holds the controller:
             // left in place it is a cycle, and every attempt opened leaked one.
@@ -423,6 +469,10 @@ struct AttemptPlayerView<Footer: View>: View {
             .contentShape(.circle)
         }
         .buttonStyle(.plain)
+        .onChange(of: draft) { _, text in
+            guard tutorialStep == 6 else { return }
+            chrome?.noteTyped = !text.trimmingCharacters(in: .whitespaces).isEmpty
+        }
     }
 
     /// Where the clip a note marks ends, if that note marks a stretch at all.
@@ -438,18 +488,30 @@ struct AttemptPlayerView<Footer: View>: View {
     /// things: the keyboard goes first, leaving the note open over a video you can
     /// finally see, and the next tap lets the clip go.
     private func stepOutOfNote() {
-        if notesFocused {
-            notesFocused = false
-        } else if isEditingNotes {
+        if notesFocused || isEditingNotes { closeNote() }
+    }
+
+    /// Out of the note in one go: written down, keyboard away, clip let go.
+    private func closeNote() {
+        guard isEditingNotes || notesFocused else { return }
+        if isEditingNotes {
             commitDraft()
             deselectNote()
         }
+        notesFocused = false
+        // The tutorial's note step let go with no words written: no note is open any
+        // more, so it is back to making one.
+        if tutorialStep == 6 { tutorialStep = 5 }
     }
 
     /// A note about this exact moment — the clock carries centiseconds, so the stamp
     /// is the frame on screen, not the nearest second. One note per moment: if this
     /// exact moment already has one, this opens it instead of drafting a twin.
     private func startNote() {
+        // The tutorial's bookmark step is done by making one.
+        if tutorialStep == 5 { tutorialStep = 6 }
+        // A fresh note starts empty: "Write a Note", whatever the last one held.
+        if tutorialStep == 6 { chrome?.noteTyped = false }
         player.pause()
         let moment = min(max(currentTime, 0), duration)
         // Laid around the frame you stopped on, not started from it: the moment worth
@@ -514,6 +576,19 @@ struct AttemptPlayerView<Footer: View>: View {
         .padding(.top, 12)
         .padding(.horizontal, 14)
         .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        // The tutorial's note step leaves this, and only this, undimmed.
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+            if tutorialStep == 6, isEditingNotes { chrome?.spotlight = frame }
+        }
+        .onChange(of: isEditingNotes) { _, editing in
+            // Cleared once the note hint has faded: cleared at once, the fading
+            // hint re-centred itself and read as sliding up.
+            guard !editing, tutorialStep >= 6 else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(500))
+                if !isEditingNotes { chrome?.spotlight = .zero }
+            }
+        }
     }
 
     /// The row above the bar, there only while a note is open: the draft's clock on
@@ -523,14 +598,12 @@ struct AttemptPlayerView<Footer: View>: View {
     /// lines.
     private var noteRow: some View {
         HStack(spacing: 10) {
-            Text(NoteTimestamp.display(for: draftStamp))
-                .font(.body)
-                .foregroundStyle(.secondary)
+            // No clock: the clip on the strip already says where the note is.
             TextField("Notes...", text: $draft, axis: .vertical)
                 .lineLimit(1...6)
                 .focused($notesFocused)
         }
-        // The clock and the empty end of the line raise the keyboard too: the row is
+        // The empty end of the line raises the keyboard too: the row is
         // the note, and tapping a note is how you start writing in it.
         .contentShape(.rect)
         .onTapGesture { notesFocused = true }
@@ -756,6 +829,7 @@ struct AttemptPlayerView<Footer: View>: View {
 
     /// Clears the resting row without touching what was committed.
     private func deselectNote() {
+        if tutorialStep == 6 { chrome?.noteTyped = false }
         draft = ""
         editingLineIndex = nil
         isEditingNotes = false
@@ -782,6 +856,8 @@ struct AttemptPlayerView<Footer: View>: View {
             .filter { !$0.isEmpty && !isBareClock($0) }
             .map { NoteTimestamp.timestamps(in: $0).isEmpty ? stampToken + " " + $0 : $0 }
         if closing { draft = "" }
+        // The tutorial's note step is done by writing one with words in it.
+        if tutorialStep == 6, !noteLines.isEmpty { tutorialStep = 7 }
 
         var lines = notes.isEmpty ? [] : notes.components(separatedBy: "\n")
         if let index = editingLineIndex, index < lines.count {

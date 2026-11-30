@@ -4,9 +4,32 @@ import SwiftUI
 /// volume as a calendar grid.
 struct LoadDashboard: View {
     let sessions: [ClimbSession]
+    /// Today's check-in as filed, read so a check-in taken before today has a session
+    /// still counts in the month — and redraws it the moment it is filed.
+    @Environment(TabChrome.self) private var chrome: TabChrome?
+
+    /// Today's answers when no session of today's carries them yet; nothing otherwise,
+    /// so a day is never counted twice.
+    private var looseCheckIn: [Int]? {
+        let answers = chrome?.todayAnswers ?? []
+        guard CheckIn.readiness(answers) != nil else { return nil }
+        let todayHasOwn = sessions.contains {
+            Calendar.current.isDateInToday($0.startedAt ?? $0.createdAt) && $0.readiness != nil
+        }
+        return todayHasOwn ? nil : answers
+    }
 
     /// Tapping the section blurs it and says what it is; tapping again clears it.
     @State private var isExplaining = false
+
+    /// DEBUG `-monthTitleBig YES`: the heading at Today's size, for comparing.
+    static var bigTitle: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "monthTitleBig")
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
         let trained = sessions.filter(\.didTrain)
@@ -17,10 +40,23 @@ struct LoadDashboard: View {
             // month's averages on the right.
             // The section's name over the whole row, so the averages start level with
             // the calendar's first row of squares rather than with the name.
-            VStack(alignment: .leading, spacing: 6) {
-            Text("This Month")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.dim)
+            VStack(alignment: .leading, spacing: 12) {
+            // The name on the left and the month's total on the right, as Today
+            // carries its tags.
+            // When the tags won't fit beside the name, they go under it, whole,
+            // rather than wrapping inside their capsules.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    monthName
+                    Spacer(minLength: 0)
+                    monthTotal(trained)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    monthName
+                    monthTotal(trained)
+                }
+                monthName
+            }
             HStack(alignment: .top, spacing: 24) {
                 // A little under half: the right side is words, and needs the room.
                 VolumeMonth(days: dayLoads(trained), normal: plan.sessionSize)
@@ -50,6 +86,58 @@ struct LoadDashboard: View {
         .onTapGesture { isExplaining.toggle() }
     }
 
+    private var monthName: some View {
+        Text("This Month")
+            .font(.system(size: 22, weight: .bold))
+            .foregroundStyle(Color.sectionHeading)
+    }
+
+    // MARK: Total
+
+    /// The month's attempts so far, in a tag like Today's, with an arrow for whether
+    /// that is up or down on last month by the same day. Grey, like the tags: the
+    /// arrow reports, it doesn't judge.
+    private func monthTotal(_ trained: [ClimbSession]) -> some View {
+        let calendar = Calendar.current
+        let now = Date()
+        let total = thisMonth(trained).reduce(0) { $0 + $1.liveAttempts.count }
+        // Last month from its first day up to today's date in it, so the 10th is set
+        // against the 1st–10th rather than against a whole month.
+        let startThis = calendar.dateInterval(of: .month, for: now)!.start
+        let startLast = calendar.date(byAdding: .month, value: -1, to: startThis)!
+        let sameDayLast = min(calendar.date(byAdding: .month, value: -1, to: now)!, startThis)
+        let last = trained.filter {
+            let day = $0.startedAt ?? $0.createdAt
+            return day >= startLast && day <= sameDayLast
+        }.reduce(0) { $0 + $1.liveAttempts.count }
+        var change = total - last
+        #if DEBUG
+        // `-monthChange N`: a made-up change on last month, for checking the fit.
+        if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-monthChange"),
+           let n = Int(ProcessInfo.processInfo.arguments[safe: i + 1] ?? "") { change = n }
+        #endif
+        let arrow: String? = (last == 0 && change == total) || change == 0 ? nil : (change > 0 ? "arrow.up" : "arrow.down")
+        // One tag: the month's total.
+        _ = arrow
+        return Self.tag {
+            Image(systemName: "square.stack.3d.up.fill")
+                .font(.system(size: 11))
+            Text(total == 1 ? "1 Attempt" : "\(total) Attempts")
+        }
+        .font(.system(size: 13, weight: .medium).monospacedDigit())
+        .foregroundStyle(Color.paper.opacity(0.8))
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    /// Today's tag, the same capsule.
+    private static func tag<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 5) { content() }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(Color.white.opacity(0.09), in: .capsule)
+    }
+
     // MARK: Averages
 
     private func thisMonth(_ trained: [ClimbSession]) -> [ClimbSession] {
@@ -64,9 +152,20 @@ struct LoadDashboard: View {
     private func averages(_ month: [ClimbSession]) -> some View {
         let attempts = month.map { $0.liveAttempts.count }
         let rated = month.flatMap { $0.liveAttempts.compactMap(\.effort) }
-        var effort = rated.isEmpty ? nil
-            : Effort(rawValue: Int((Double(rated.map(\.rawValue).reduce(0, +)) / Double(rated.count)).rounded()))
-        let scores = month.compactMap(\.readiness)
+        // The effort the month was mostly spent at: the one rated most often. A tie
+        // goes to the one nearer the middle of everything rated (the median), so an
+        // even split between two levels doesn't read as either extreme.
+        var effort: Effort? = {
+            guard !rated.isEmpty else { return nil }
+            let sorted = rated.map(\.rawValue).sorted()
+            let median = Double(sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
+            let counts = Dictionary(grouping: sorted, by: { $0 }).mapValues(\.count)
+            let top = counts.values.max()!
+            let best = counts.filter { $0.value == top }.keys
+                .min { abs(Double($0) - median) < abs(Double($1) - median) }!
+            return Effort(rawValue: best)
+        }()
+        let scores = month.compactMap(\.readiness) + [looseCheckIn.flatMap(CheckIn.readiness)].compactMap { $0 }
         let recovery = LoadEngine.mean(scores).map { Int($0.rounded()) }
         let averageAttempts = LoadEngine.mean(attempts).map { Int($0.rounded()) }
 
@@ -78,44 +177,50 @@ struct LoadDashboard: View {
             focus = ProcessInfo.processInfo.arguments[i + 1]
             effort = .medium  // the longest effort word
         }
+        // `-shortWords`: the shortest effort and limiter words instead.
+        if ProcessInfo.processInfo.arguments.contains("-shortWords") {
+            focus = "Sore"
+            effort = .easy
+        }
         #endif
         // Two rows pinned to the calendar's top and bottom edges, two columns splitting
         // the half — the 2x2 fills the same box the calendar does.
         // A grid so the left column is only as wide as its numbers need, and the right
         // one — where "Fatigue" and "Fingers" live — gets everything else. A clear
         // middle row takes the slack, pinning the rows to the calendar's edges.
-        return Grid(alignment: .leading, horizontalSpacing: 32, verticalSpacing: 0) {
+        return Grid(alignment: .leading, horizontalSpacing: 30, verticalSpacing: 0) {
             GridRow(alignment: .top) {
-                cell(label: "Attempts") {
-                    Image(systemName: "square.stack.3d.up.fill")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Color.dim)
-                    Text(averageAttempts.map(String.init) ?? "—")
-                }
-                cell(label: "Effort", wide: true) {
+                cell(label: "Avg Effort", wide: true) {
                     // The dot at the icons' size, so the four read as one set; grey
                     // until there is a rating to colour it.
                     Circle().fill(effort?.color ?? Color.dim).frame(width: 15, height: 15)
                     // Spelled out here; "Med" is the short pill on a single attempt.
                     Text(effort.map { $0 == .medium ? "Medium" : $0.label } ?? "—")
                 }
-            }
-            GridRow {
-                Color.clear.frame(minHeight: 12, maxHeight: .infinity)
-                    .gridCellColumns(2)
-            }
-            GridRow(alignment: .bottom) {
-                cell(label: "Recovery") {
+                cell(label: "Avg Recovery") {
                     Image(systemName: "bolt.heart.fill")
                         .font(.system(size: 15))
                         .foregroundStyle(recovery.map { Readiness.color(for: $0) } ?? Color.dim)
                     Text(recovery.map(String.init) ?? "—")
                 }
+            }
+            GridRow {
+                // No width of its own: a clear cell is greedy, and spread the columns apart.
+                Color.clear.frame(width: 0).frame(minHeight: 12, maxHeight: .infinity)
+                    .gridCellColumns(2)
+            }
+            GridRow(alignment: .bottom) {
                 cell(label: "Limiter", wide: true) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 15))
                         .foregroundStyle(focus == nil ? Color.dim : Color.focusYellow)
                     Text(focus ?? "—")
+                }
+                cell(label: "Avg Attempts") {
+                    Image(systemName: "square.stack.3d.up.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Color.dim)
+                    Text(averageAttempts.map(String.init) ?? "—")
                 }
             }
         }
@@ -125,26 +230,39 @@ struct LoadDashboard: View {
     private func cell<Value: View>(label: String, wide: Bool = false,
                                    @ViewBuilder value: () -> Value) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) { value() }
+            ZStack(alignment: .leading) {
+                // The word column is held at the width of its longest words, an icon
+                // and "Medium" or "Fatigue", so it never shifts as the month's values
+                // change — and takes no more than that, so the columns sit together.
+                if wide {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 6) { Color.clear.frame(width: 15, height: 1); Text("Medium") }
+                        HStack(spacing: 6) { Color.clear.frame(width: 15, height: 1); Text("Fatigue") }
+                        HStack(spacing: 6) { Color.clear.frame(width: 15, height: 1); Text("Fingers") }
+                    }
+                    .frame(height: 0)
+                    .hidden()
+                }
+                HStack(spacing: 6) { value() }
+            }
                 .font(.system(size: 18, weight: .semibold).monospacedDigit())
                 .foregroundStyle(Color.paper)
                 // No shrink-to-fit: it shrank each cell by its own amount, so the four
-                // values stopped matching. They're sized to fit "Medium" and "Fatigue".
+                // values stopped matching.
                 .lineLimit(1)
             Text(label)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Color.dim)
         }
-        .frame(maxWidth: wide ? .infinity : nil, alignment: .leading)
-        .fixedSize(horizontal: !wide, vertical: false)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     /// The check-in question that has come in worst, on average, over your last ten
     /// check-ins. Needs three to say anything.
     private func weakestAnswer() -> String? {
-        let recent = sessions
+        let recent = ([looseCheckIn].compactMap { $0 } + sessions
             .sorted { ($0.startedAt ?? $0.createdAt) > ($1.startedAt ?? $1.createdAt) }
-            .map(\.checkIn)
+            .map(\.checkIn))
             .filter { CheckIn.readiness($0) != nil }
             .prefix(10)
         guard recent.count >= 3 else { return nil }

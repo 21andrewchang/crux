@@ -41,6 +41,16 @@ enum DemoSeed {
     /// is missing gets a drawn one.
     @MainActor private static func dressUp(_ sessions: [ClimbSession], _ context: ModelContext) {
         let now = Date()
+        var sessions = sessions
+        // A store whose last session was an earlier day gets one for today, so
+        // Today always has something to show.
+        if !sessions.contains(where: { Calendar.current.isDateInToday($0.startedAt ?? $0.createdAt) }) {
+            let start = now.addingTimeInterval(-40 * 60)
+            let fresh = ClimbSession(createdAt: start)
+            fresh.startedAt = start
+            context.insert(fresh)
+            sessions.insert(fresh, at: 0)
+        }
         if let today = sessions.first(where: { Calendar.current.isDateInToday($0.startedAt ?? $0.createdAt) }),
            today.liveAttempts.isEmpty {
             if today.readiness == nil { today.checkIn = [1, 1, 0, 1, 0] }
@@ -75,6 +85,15 @@ enum DemoSeed {
                 attempt.videoDuration = Double(20 + (n * 11) % 60)
                 today.attemptList.append(attempt)
                 context.insert(attempt)
+            }
+        }
+        // `-seedBookmarks`: notes with clocks on a few of today's attempts, so the
+        // Library shows bookmarks inline.
+        if ProcessInfo.processInfo.arguments.contains("-seedBookmarks"),
+           let today = sessions.first(where: { Calendar.current.isDateInToday($0.startedAt ?? $0.createdAt) }) {
+            let takes = today.liveAttempts.sorted { $0.createdAt < $1.createdAt }
+            for (n, take) in takes.enumerated() where n % 2 == 0 && take.notes.isEmpty {
+                take.notes = "0:03 heel hook here\n0:08-0:11 crux move, keep hips in"
             }
         }
         for (index, session) in sessions.enumerated() {

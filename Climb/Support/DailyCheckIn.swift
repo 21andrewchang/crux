@@ -37,6 +37,27 @@ enum DailyCheckIn {
         UserDefaults.standard.set(answers, forKey: answersKey)
     }
 
+    private static let stashedDayKey = "dailyCheckIn.stashed.day"
+    private static let stashedAnswersKey = "dailyCheckIn.stashed.answers"
+
+    /// Puts today's check-in aside, for the empty demo to take its own in its place.
+    static func stash() {
+        let defaults = UserDefaults.standard
+        defaults.set(defaults.string(forKey: dayKey), forKey: stashedDayKey)
+        defaults.set(defaults.array(forKey: answersKey), forKey: stashedAnswersKey)
+    }
+
+    /// Brings back what `stash` put aside, the demo's check-in thrown away.
+    static func unstash() {
+        let defaults = UserDefaults.standard
+        // Nothing put aside (a demo begun before stashing existed): leave today alone.
+        guard defaults.object(forKey: stashedDayKey) != nil else { return }
+        defaults.set(defaults.string(forKey: stashedDayKey), forKey: dayKey)
+        defaults.set(defaults.array(forKey: stashedAnswersKey), forKey: answersKey)
+        defaults.removeObject(forKey: stashedDayKey)
+        defaults.removeObject(forKey: stashedAnswersKey)
+    }
+
     /// Forgets today's check-in, so it is asked again. DEBUG `-resetCheckIn` only.
     static func reset() {
         UserDefaults.standard.removeObject(forKey: dayKey)

@@ -82,7 +82,8 @@ enum CheckIn {
               options: [">8h", "8h", "7h", "6h", "<6h"],
               quality: [1.00, 0.75, 0.50, 0.25, 0]),
         Field(title: "Fatigue",
-              icon: "bolt.fill",
+              // A battery running down: fatigue is how much is left in the tank.
+              icon: "battery.25percent",
               prompt: "How fatigued are you?",
               options: ["None", "Low", "Medium", "High", "Severe"],
               quality: [1.00, 0.75, 0.50, 0.25, 0]),
@@ -92,7 +93,8 @@ enum CheckIn {
               options: ["None", "Low", "Medium", "High", "Severe"],
               quality: [1.00, 0.75, 0.50, 0.25, 0]),
         Field(title: "Sore",
-              icon: "flame.fill",
+              // SF Symbols has no flexed arm; a stretch is muscles being looked after.
+              icon: "figure.cooldown",
               prompt: "How sore are you?",
               options: ["None", "Low", "Medium", "High", "Severe"],
               quality: [1.00, 0.75, 0.50, 0.25, 0]),

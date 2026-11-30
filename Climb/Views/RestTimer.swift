@@ -85,11 +85,17 @@ final class RestTimer {
 /// close button: the card's own buttons, or a tap outside, take it away.
 struct RestMenu: View {
     let timer: RestTimer
+    /// Off where the ground is already drawn underneath (the effort card's, held
+    /// down): only the tap outside the card is left here.
+    var drawsGround = true
+    /// Gone at once rather than shrinking away: in the tutorial the next hint takes
+    /// the screen as it goes, and a card fading under it read as one slid beneath.
+    var closesInstantly = false
 
     var body: some View {
         let up = timer.screen != .none
         ZStack {
-            Color.black.opacity(up ? 0.72 : 0)
+            Color.black.opacity(up ? (drawsGround ? 0.72 : 0.001) : 0)
                 .ignoresSafeArea()
                 .contentShape(.rect)
                 // Outside the card: put it away. A running rest keeps running.
@@ -128,7 +134,9 @@ struct RestMenu: View {
                     .shadow(color: .black.opacity(0.5), radius: 30, y: 12)
             }
             .padding(.horizontal, 28)
-            .transition(.scale(scale: 0.9).combined(with: .opacity))
+            .transition(.asymmetric(insertion: .scale(scale: 0.9).combined(with: .opacity),
+                                    removal: closesInstantly ? .identity
+                                                             : .scale(scale: 0.9).combined(with: .opacity)))
     }
 }
 
