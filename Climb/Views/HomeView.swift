@@ -476,7 +476,7 @@ struct HomeView: View {
             .animation(.easeInOut(duration: 0.3), value: showsCompletion)
         }
         .onChange(of: tab) { _, now in
-            if now == .camera, tutorialStep == 0, sessions.isEmpty { tutorialStep = 1 }
+            if now == .camera, tutorialStep == 0, hasNoVideos { tutorialStep = 1 }
             if now == .videos, tutorialStep == 3 { tutorialStep = 4 }
         }
         // The first take rated and its rest card closed (started, or turned down): on
@@ -592,7 +592,7 @@ struct HomeView: View {
         guard !checkingIn, chrome.covers == 0, !chrome.showingOptions else { return false }
         switch tutorialStep {
         case 0:
-            return sessions.isEmpty && tab == .sessions && tutorialQuizDone
+            return hasNoVideos && tab == .sessions && tutorialQuizDone
         case 3:
             return tab == .camera && !chrome.cameraBusy
         default:
@@ -620,6 +620,12 @@ struct HomeView: View {
         case 6, 7: return chrome.covers > 0 ? tutorialStep : nil
         default: return nil
         }
+    }
+
+    /// A new user: nothing recorded yet. Not "no sessions" — the check-in makes
+    /// today's, empty, and the tutorial then never started.
+    private var hasNoVideos: Bool {
+        !sessions.contains { !$0.liveAttempts.isEmpty }
     }
 
     /// Any hint up: the shared dim is down.
@@ -766,15 +772,17 @@ struct SessionsList: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            // A plain stack, not a List: a List is a self-sizing collection view, and a
+            // row whose height shifted with the width (a narrower iPad window) sent it
+            // re-measuring forever until UIKit killed the app. Nothing here needs a
+            // List's own features.
+            ScrollView {
+                LazyVStack(spacing: 0) {
                 // The same title as Videos and Bookmarks, in the same place, but a row
                 // of the list: it scrolls away with the sessions rather than staying.
                 LibraryTitle(title: "Sessions", count: nil, noun: "Session") {
                     OptionsButton()
                 }
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.black)
-                    .listRowSeparator(.hidden)
                 // Today, then the month card. DEBUG `-todayFirst` puts the card first, for
                 // comparing the two orders side by side.
                 if Self.todayFirst {
@@ -788,10 +796,9 @@ struct SessionsList: View {
                 // only the section above.
                 ForEach(sessions.filter { $0 !== today || !$0.liveAttempts.isEmpty }) { session in
                     NavigationLink(value: session) { SessionRow(session: session) }
+                        .buttonStyle(.plain)
                         // The page margin, stated: the card above lines up to it.
-                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                        .listRowBackground(Color.black)
-                        .listRowSeparator(.hidden)
+                        .padding(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 }
                 // Where the past sessions will be, before there are any: a line in the
                 // list's place rather than a label floating over the page.
@@ -801,20 +808,14 @@ struct SessionsList: View {
                         .foregroundStyle(Color.dim)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                        .listRowBackground(Color.black)
-                        .listRowSeparator(.hidden)
+                        .padding(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 }
                 // The same clearance under the last row as Library and Bookmarks, so
                 // the list ends above the tab bar rather than under it.
                 Color.clear
                     .frame(height: 58)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.black)
-                    .listRowSeparator(.hidden)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
+            }
             .background(Color.black)
             // Plain black under the status bar: no scroll-edge softening here.
             .scrollEdgeEffectHidden(true, for: .top)
@@ -883,9 +884,7 @@ struct SessionsList: View {
                 // Straight on the black page, no card: its edges on the page margin
                 // like Today's grid and the rows.
                 // Room underneath, so it reads as its own block before Today.
-                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: Self.monthGap, trailing: 16))
-                .listRowBackground(Color.black)
-                .listRowSeparator(.hidden)
+                .padding(EdgeInsets(top: 0, leading: 16, bottom: Self.monthGap, trailing: 16))
     }
 
     /// Today's answers: the session's own once it has them, else the day's check-in
@@ -1007,9 +1006,7 @@ struct SessionsList: View {
                 .contentShape(.rect)
                 // Room above, so it reads as a section under the page's title
                 // rather than a second title.
-                .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 36, trailing: 16))
-                .listRowBackground(Color.black)
-                .listRowSeparator(.hidden)
+                .padding(EdgeInsets(top: 12, leading: 16, bottom: 36, trailing: 16))
             }
     }
 

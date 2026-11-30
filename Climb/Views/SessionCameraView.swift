@@ -37,7 +37,8 @@ struct SessionCameraView: View {
         // The tab bar steps aside mid-take and while anything is up over the camera.
         .onChange(of: busy, initial: true) { _, busy in chrome?.cameraBusy = busy }
         .onChange(of: recording) { was, now in
-            if was, !now, tutorialStep == 1 { tutorialStep = 2 }
+            // Stopped by the shutter (saving), not a start the camera refused.
+            if was, !now, isSaving, tutorialStep == 1 { tutorialStep = 2 }
         }
         .overlay {
             EffortMenu(

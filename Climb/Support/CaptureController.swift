@@ -118,6 +118,11 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
 
                 self.session.beginConfiguration()
                 self.session.sessionPreset = .high
+                // On iPad the app runs in a window beside others; without this the
+                // camera is cut off whenever it isn't the only thing on screen.
+                if self.session.isMultitaskingCameraAccessSupported {
+                    self.session.isMultitaskingCameraAccessEnabled = true
+                }
                 defer { self.session.commitConfiguration() }
 
                 do {
@@ -369,6 +374,25 @@ final class CaptureController: NSObject, ObservableObject, @unchecked Sendable {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("attempt-\(UUID().uuidString).mov")
         sessionQueue.async {
+            // Only onto a live feed. With the camera interrupted (an iPad window
+            // sharing the screen, a call) the output has no active connection, and
+            // starting then throws an exception that takes the whole app down.
+            guard self.session.isRunning, self.output.connection(with: .video)?.isActive == true else {
+                print("[Capture] no live camera; recording not started")
+                #if targetEnvironment(simulator)
+                // The simulator's stand-in camera never goes live: record a sample
+                // instead, so the flow can still be walked here.
+                DispatchQueue.main.async { self.isSimulating = true }
+                return
+                #endif
+                DispatchQueue.main.async {
+                    self.ticker?.cancel()
+                    self.startedAt = nil
+                    self.elapsed = 0
+                    if self.status == .recording { self.status = .ready }
+                }
+                return
+            }
             self.output.startRecording(to: url, recordingDelegate: self)
         }
     }
