@@ -30,7 +30,7 @@ enum TrialReminder {
         guard delay > 60 else { return }
 
         let content = UNMutableNotificationContent()
-        content.title = "Your Crux trial ends tomorrow"
+        content.title = "Your Nou trial ends tomorrow"
         content.body = "Keep going, or cancel in the App Store before it renews."
         content.sound = .default
 

@@ -74,7 +74,7 @@ struct PaywallView: View {
     /// at all: the only number here is the one that isn't being asked for.
     private var offerStep: some View {
         VStack(spacing: 0) {
-            Text("We want you to try Crux for free")
+            Text("We want you to try Nou for free")
                 .font(.largeTitle.weight(.semibold))
                 .multilineTextAlignment(.center)
                 .padding(.top, 40)
@@ -241,7 +241,7 @@ struct PaywallView: View {
     /// lead with but the app's name — nothing has gone wrong here, it is just the last
     /// screen of the flow.
     private var headline: String {
-        trial.map { "Start your \($0) FREE trial" } ?? "Crux"
+        trial.map { "Start your \($0) FREE trial" } ?? "Nou"
     }
 
     private var subhead: String {

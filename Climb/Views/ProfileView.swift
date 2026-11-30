@@ -495,7 +495,7 @@ struct ProfileView: View {
     /// it already does and the button under that says it a third time; what it is for
     /// is the one thing neither of them says — that what is being bought is the tool,
     /// and not the grade the chart just gave you.
-    private static let headline = "Unlock Crux to start improving"
+    private static let headline = "Unlock Nou to start improving"
 
     /// The way off the profile when there is nothing to buy: the same button in the
     /// same place the purchase footer's Continue sat, without the rows above it.
@@ -639,10 +639,10 @@ struct ProfileView: View {
     /// says whose card it is. So: the logo, centred, in the same metal the rank badges
     /// are drawn in, on empty stock.
     private var reviewBack: some View {
-        CruxMark()
+        NouMark()
             .fill(.metal(Color.paper))
             .overlay {
-                CruxMark()
+                NouMark()
                     .stroke(Color.white.opacity(0.5), lineWidth: 1)
             }
             .frame(width: 88, height: 88)

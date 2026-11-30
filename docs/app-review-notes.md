@@ -1,4 +1,4 @@
-# App Review Notes — Crux 1.0
+# App Review Notes — Nou 1.0
 
 Paste below the line into **App Review Information → Notes**, and send the same text as
 the reply to the rejection with the recording attached.

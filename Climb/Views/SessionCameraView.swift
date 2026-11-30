@@ -123,7 +123,7 @@ struct SessionCameraView: View {
                     .font(.system(size: 14))
                     .foregroundStyle(Color.dim)
             case .denied:
-                Text("Camera access is off.\nTurn it on in Settings → Crux.")
+                Text("Camera access is off.\nTurn it on in Settings → Nou.")
                     .multilineTextAlignment(.center)
                     .font(.system(size: 15))
                     .foregroundStyle(Color.paper)
@@ -403,7 +403,7 @@ struct SessionTakesView: View {
                         Button("Cancel", role: .cancel) {}
                         Button("Delete", role: .destructive, action: deleteSession)
                     } message: {
-                        Text("Its videos are removed from Crux. The copies in your camera roll stay.")
+                        Text("Its videos are removed from Nou. The copies in your camera roll stay.")
                     }
             }
         }
@@ -715,7 +715,7 @@ struct AttemptFeedView: View {
         .alert("Couldn't save to Photos", isPresented: $exportFailed) {
             Button("OK", role: .cancel) { }
         } message: {
-            Text("Crux needs permission to add to Photos. You can allow it in Settings.")
+            Text("Nou needs permission to add to Photos. You can allow it in Settings.")
         }
         .sensoryFeedback(.success, trigger: exportCount)
         // A double tap on the video drops a bookmark: felt, as well as seen.

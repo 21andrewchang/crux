@@ -1,26 +1,25 @@
 {
-  "fill-specializations" : [
-    {
-      "value" : {
-        "automatic-gradient" : "display-p3:0.00000,0.00000,0.00000,1.00000"
-      }
-    },
-    {
-      "appearance" : "dark",
-      "value" : {
-        "solid" : "display-p3:0.00000,0.00000,0.00000,1.00000"
+  "fill" : {
+    "automatic-gradient" : "display-p3:0.00000,0.00000,0.00000,1.00000",
+    "orientation" : {
+      "start" : {
+        "x" : 0.5,
+        "y" : 0
+      },
+      "stop" : {
+        "x" : 0.5,
+        "y" : 0.7
       }
     }
-  ],
+  },
   "groups" : [
     {
-      "blur-material" : null,
       "layers" : [
         {
-          "image-name" : "Rectangle 6 3.svg",
-          "name" : "Rectangle 6 3",
+          "image-name" : "nou.png",
+          "name" : "nou",
           "position" : {
-            "scale" : 0.4,
+            "scale" : 0.45,
             "translation-in-points" : [
               0,
               0
@@ -28,12 +27,10 @@
           }
         }
       ],
-      "lighting" : "combined",
       "shadow" : {
         "kind" : "neutral",
         "opacity" : 0.5
       },
-      "specular" : true,
       "translucency" : {
         "enabled" : true,
         "value" : 0.5

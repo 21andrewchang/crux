@@ -141,7 +141,7 @@ private struct UpdateRequiredView: View {
         VStack(spacing: 16) {
             Image(systemName: "arrow.down.app.fill")
                 .font(.system(size: 56))
-            Text("Update Crux")
+            Text("Update Nou")
                 .font(.system(size: 28, weight: .bold))
             Text("This version is out of date. Update in the App Store to keep going — everything you've recorded is still here.")
                 .font(.system(size: 16))

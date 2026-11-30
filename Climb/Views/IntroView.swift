@@ -1231,14 +1231,14 @@ private struct GradeCurve: View {
     /// How much of each line has been laid down, left to right, and whether what sits
     /// at the end of it has landed yet.
     @State private var missDrawn: CGFloat = 0
-    @State private var cruxDrawn: CGFloat = 0
+    @State private var nouDrawn: CGFloat = 0
     @State private var missLanded = false
     @State private var cruxLanded = false
     /// The run in progress, so leaving the slide stops the knocks as well as the lines.
     @State private var runner: Task<Void, Never>?
 
     private static let missDraw: TimeInterval = 0.85
-    private static let cruxDraw: TimeInterval = 1.05
+    private static let nouDraw: TimeInterval = 1.05
 
     /// Normalised: 0 to 1 left to right, 0 the bottom of the plot and 1 the top.
     ///
@@ -1251,7 +1251,7 @@ private struct GradeCurve: View {
     /// backwards for a fortnight, and then a session comes along where it does not.
     /// A clean diagonal would be the honest shape of a lie; the steps are the same
     /// promise told truthfully, and they still end four grades higher.
-    private static let withCrux: [CGPoint] = [
+    private static let withNou: [CGPoint] = [
         CGPoint(x: 0, y: 0.16), CGPoint(x: 0.09, y: 0.26), CGPoint(x: 0.17, y: 0.30),
         CGPoint(x: 0.25, y: 0.285), CGPoint(x: 0.33, y: 0.39), CGPoint(x: 0.42, y: 0.45),
         CGPoint(x: 0.50, y: 0.435), CGPoint(x: 0.58, y: 0.53), CGPoint(x: 0.66, y: 0.60),
@@ -1339,18 +1339,18 @@ private struct GradeCurve: View {
                 // its own length, so the wobbly line and the steady one would arrive at
                 // any given month at different times; a wipe puts both at the same date
                 // at the same moment, which is the only way a race between them reads.
-                Self.area(Self.withCrux, in: size)
+                Self.area(Self.withNou, in: size)
                     .fill(LinearGradient(colors: [Color.paper.opacity(0.18), .clear],
                                          startPoint: .top, endPoint: .bottom))
-                    .mask(alignment: .leading) { wipe(cruxDrawn, in: size) }
+                    .mask(alignment: .leading) { wipe(nouDrawn, in: size) }
 
                 Self.line(Self.without, in: size)
                     .stroke(Self.missTint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                     .mask(alignment: .leading) { wipe(missDrawn, in: size) }
 
-                Self.line(Self.withCrux, in: size)
+                Self.line(Self.withNou, in: size)
                     .stroke(Color.paper, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
-                    .mask(alignment: .leading) { wipe(cruxDrawn, in: size) }
+                    .mask(alignment: .leading) { wipe(nouDrawn, in: size) }
 
                 // Where each of them ends up, which is the sentence the chart is making.
                 ring(CGPoint(x: Self.markerX, y: Self.missTop), in: size,
@@ -1358,7 +1358,7 @@ private struct GradeCurve: View {
                 ring(CGPoint(x: Self.markerX, y: Self.cruxTop), in: size,
                      tint: Color.paper, landed: cruxLanded)
 
-                Text("Without Crux")
+                Text("Without Nou")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(Self.missTint)
                     .position(x: Self.markerX * size.width,
@@ -1374,7 +1374,7 @@ private struct GradeCurve: View {
             // the label on the line under it for the same end of the chart; up here it
             // signs the picture instead of pointing at part of it.
             .overlay(alignment: .topLeading) {
-                cruxTag
+                nouTag
                     .padding(.top, 16)
                     .scaleEffect(cruxLanded ? 1 : 0.2, anchor: .leading)
                     .opacity(cruxLanded ? 1 : 0)
@@ -1432,8 +1432,8 @@ private struct GradeCurve: View {
             try? await Task.sleep(for: .milliseconds(160))
             guard !Task.isCancelled else { return }
 
-            withAnimation(.easeInOut(duration: Self.cruxDraw)) { cruxDrawn = 1 }
-            await rumble(firm, for: Self.cruxDraw, along: Self.withCrux, strength: 0.3...1)
+            withAnimation(.easeInOut(duration: Self.nouDraw)) { nouDrawn = 1 }
+            await rumble(firm, for: Self.nouDraw, along: Self.withNou, strength: 0.3...1)
             guard !Task.isCancelled else { return }
 
             UIImpactFeedbackGenerator(style: .heavy).impactOccurred(intensity: 1)
@@ -1494,7 +1494,7 @@ private struct GradeCurve: View {
     private func rewind() {
         runner?.cancel()
         missDrawn = 0
-        cruxDrawn = 0
+        nouDrawn = 0
         missLanded = false
         cruxLanded = false
     }
@@ -1531,17 +1531,17 @@ private struct GradeCurve: View {
     /// The mark, given a face rather than a flat fill — the app already has this in
     /// `metal`, which is what the rank badges are drawn in, so the logo picks up the
     /// same light everything else in the app is lit by.
-    private var cruxTag: some View {
+    private var nouTag: some View {
         HStack(spacing: 7) {
-            CruxMark()
+            NouMark()
                 .fill(.metal(Color.paper))
                 .overlay {
-                    CruxMark()
+                    NouMark()
                         .stroke(Color.white.opacity(0.5), lineWidth: 0.75)
                 }
                 .frame(width: 21, height: 21)
                 .shadow(color: .black.opacity(0.55), radius: 5, y: 2)
-            Text("Crux")
+            Text("Nou")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(Color.paper)
         }
@@ -1604,16 +1604,17 @@ private struct GradeCurve: View {
     }
 }
 
-/// The Crux mark: the open C, traced straight off the logo's own path so it is the
-/// logo rather than an impression of it.
-struct CruxMark: Shape {
+/// The Nou mark: the arch of the n, traced off the app icon's own artwork. It is the
+/// old open C turned a quarter clockwise, so the numbers below are that path's, and
+/// `at` does the turn: the C's x runs down the page and its y runs right to left.
+struct NouMark: Shape {
     func path(in rect: CGRect) -> Path {
-        // The artwork's own box, so the numbers below are the ones in the file.
-        let scale = min(rect.width / 1409, rect.height / 1421)
-        let originX = rect.midX - 1409 * scale / 2
-        let originY = rect.midY - 1421 * scale / 2
+        // The artwork's own box (1421 wide, 1409 tall once turned).
+        let scale = min(rect.width / 1421, rect.height / 1409)
+        let originX = rect.midX - 1421 * scale / 2
+        let originY = rect.midY - 1409 * scale / 2
         func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: originX + x * scale, y: originY + y * scale)
+            CGPoint(x: originX + (1421 - y) * scale, y: originY + x * scale)
         }
 
         var path = Path()
