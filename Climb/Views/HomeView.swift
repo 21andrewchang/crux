@@ -795,7 +795,13 @@ struct SessionsList: View {
                 // Today joins the list once it has a video in it; before that it is
                 // only the section above.
                 ForEach(sessions.filter { $0 !== today || !$0.liveAttempts.isEmpty }) { session in
-                    NavigationLink(value: session) { SessionRow(session: session) }
+                    NavigationLink(value: session) {
+                        // Full width, from the left edge: a stack, unlike the List
+                        // before it, centres a row narrower than the page.
+                        SessionRow(session: session)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(.rect)
+                    }
                         .buttonStyle(.plain)
                         // The page margin, stated: the card above lines up to it.
                         .padding(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
