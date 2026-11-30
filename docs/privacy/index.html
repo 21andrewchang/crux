@@ -49,7 +49,7 @@
 <main>
 
   <h1>Nou — Privacy Policy</h1>
-  <p class="updated">Last updated 27 August 2026</p>
+  <p class="updated">Last updated 29 November 2026</p>
 
   <p>Nou is a climbing training journal for iPhone. There is no account to create, no
   password, and no server of ours holding your training. This page says where everything
@@ -78,26 +78,21 @@
   by deleting the Nou data from iCloud in your iOS settings.</p>
 
   <h2>What is sent</h2>
-  <p>Nou sends anonymous product analytics through
-  <a href="https://posthog.com/privacy" rel="noopener">PostHog</a>, so we can see which parts
-  of the app get used and where people get stuck. That is:</p>
+  <p>Nou sends a few anonymous counts to a small server we run ourselves, on Cloudflare,
+  so we can tell whether people keep using the app. Each one is a random identifier made on
+  your device when you install the app, the date, and which of these it is:</p>
   <ul>
-    <li>Which screens of the first run you reached, and which screens you view</li>
-    <li>Sessions started and deleted, attempts recorded and deleted, and how long a clip ran</li>
-    <li>That a search happened — never what you searched for</li>
-    <li>Your readiness score, and the goal, experience level and climbing frequency you
-      picked during setup — the score only, never the individual check-in answers behind
-      it</li>
-    <li>App opens, versions, and crash reports</li>
-    <li>Standard device context: device model, iOS version, app version, language,
-      timezone, screen size</li>
+    <li>The app was installed (sent once)</li>
+    <li>A check-in was finished</li>
+    <li>The first-run tutorial was finished</li>
+    <li>A video was recorded</li>
   </ul>
-  <p>These arrive as events against a random identifier generated on your device when you
-  install the app. Nou never calls PostHog's identify method, so those events are never
-  attached to a person, a name, an email or an account — because there isn't one. The
-  identifier is not your advertising ID and is not shared with anyone. Your IP address
-  reaches PostHog's servers in the United States, as it does with any internet request, and
-  is used only to derive an approximate country.</p>
+  <p>That is all. No check-in answers, notes, videos, search terms, device details or
+  crash reports are sent. The identifier is not your advertising ID, is never tied to a
+  name, an email or an account (there isn't one), and is not shared with anyone. Your IP
+  address reaches Cloudflare, as it does with any internet request; we do not store it.
+  The app also asks the same server for a few settings, such as whether subscriptions are
+  switched on.</p>
 
   <h2>No tracking, no ads, no selling</h2>
   <p>Nou does not track you across other apps or websites. There is no advertising SDK, no
