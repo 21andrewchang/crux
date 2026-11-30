@@ -172,8 +172,9 @@ struct BookmarksView: View {
 
     /// A bookmark's tile: the attempt's poster, the bookmark in the corner and the
     /// note's words along the bottom. Library draws these inline after each video.
-    static func tile(thumbnail: String?, text: String) -> some View {
-        PosterTile(thumbnail: thumbnail)
+    static func tile(thumbnail: String?, text: String,
+                     source: (video: URL?, start: TimeInterval)? = nil) -> some View {
+        PosterTile(thumbnail: thumbnail, source: source)
             // Marked as a bookmark in the corner; the clock is left out, since the
             // feed opens playing from it anyway.
             .overlay(alignment: .topLeading) {

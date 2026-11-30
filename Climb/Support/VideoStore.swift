@@ -78,6 +78,12 @@ enum VideoStore {
         for url in [attempt.videoURL, attempt.thumbnailURL].compactMap({ $0 }) {
             try? FileManager.default.removeItem(at: url)
         }
+        // Its bookmarks' posters too.
+        let prefix = "\(attempt.id.uuidString)-mark-"
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for file in files where file.hasPrefix(prefix) {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(file))
+        }
     }
 
     /// The poster frame for a go, read off disk once and kept.
@@ -130,6 +136,32 @@ enum VideoStore {
     /// a few milliseconds a tile, and a row of three on one frame is a dropped frame.
     static func loadThumbnail(for attempt: Attempt) async -> UIImage? {
         await loadThumbnail(named: attempt.thumbnailFilename)
+    }
+
+    /// A bookmark's poster: the frame its clip starts on, kept beside the attempt's own
+    /// and named after it, so deleting the attempt can find it.
+    static func bookmarkThumbnailName(attemptID: UUID, start: TimeInterval) -> String {
+        "\(attemptID.uuidString)-mark-\(Int((start * 1000).rounded())).jpg"
+    }
+
+    /// The poster by name, or — when that file is not there yet — the frame at `time`
+    /// of the video, rendered and written under that name first. A bookmark's tile
+    /// costs one frame grab the first time it is drawn, and a file read after.
+    static func loadThumbnail(named name: String?, renderingFrom video: URL?,
+                              at time: TimeInterval) async -> UIImage? {
+        if let image = await loadThumbnail(named: name) { return image }
+        guard let name, let video else { return nil }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: video))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 400, height: 400)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.1, preferredTimescale: 600)
+        guard let cg = try? await generator.image(at: CMTime(seconds: max(time, 0.1),
+                                                             preferredTimescale: 600)).image,
+              let data = UIImage(cgImage: cg).jpegData(compressionQuality: 0.8)
+        else { return nil }
+        try? data.write(to: directory.appendingPathComponent(name), options: .atomic)
+        return await loadThumbnail(named: name)
     }
 
     /// The same, from the file name alone — for tiles that hold no model.

@@ -213,7 +213,9 @@ struct AllVideosView: View {
                 list.append(Item(id: take.id.uuidString, take: take, thumbnail: poster))
             }
             for mark in marks {
-                list.append(Item(id: mark.id, take: take, thumbnail: poster, mark: mark))
+                // The frame the bookmark starts on, not the take's first.
+                let markPoster = VideoStore.bookmarkThumbnailName(attemptID: take.id, start: mark.start)
+                list.append(Item(id: mark.id, take: take, thumbnail: markPoster, mark: mark))
             }
         }
         items = list
@@ -231,7 +233,8 @@ struct AllVideosView: View {
     /// corner, with its note along the bottom.
     @ViewBuilder private func tile(_ item: Item) -> some View {
         if let mark = item.mark {
-            BookmarksView.tile(thumbnail: item.thumbnail, text: mark.text)
+            BookmarksView.tile(thumbnail: item.thumbnail, text: mark.text,
+                               source: (item.take.videoURL, mark.start))
         } else {
             PosterTile(thumbnail: item.thumbnail)
         }
@@ -293,10 +296,14 @@ struct PosterTile: View {
     /// The poster's file name — a plain value, so drawing a tile reads nothing from
     /// the store.
     let thumbnail: String?
+    /// For a bookmark: the video and moment to render the poster from, the first time,
+    /// when its file is not there yet.
+    var source: (video: URL?, start: TimeInterval)? = nil
     @State private var image: UIImage?
 
-    init(thumbnail: String?) {
+    init(thumbnail: String?, source: (video: URL?, start: TimeInterval)? = nil) {
         self.thumbnail = thumbnail
+        self.source = source
         _image = State(initialValue: VideoStore.cachedThumbnail(named: thumbnail))
     }
 
@@ -313,7 +320,12 @@ struct PosterTile: View {
             .clipped()
             .task(id: thumbnail) {
                 guard image == nil else { return }
-                image = await VideoStore.loadThumbnail(named: thumbnail)
+                if let source {
+                    image = await VideoStore.loadThumbnail(named: thumbnail,
+                                                           renderingFrom: source.video, at: source.start)
+                } else {
+                    image = await VideoStore.loadThumbnail(named: thumbnail)
+                }
             }
     }
 }
