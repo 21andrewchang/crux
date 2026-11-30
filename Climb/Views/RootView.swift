@@ -11,8 +11,9 @@ struct RootView: View {
     @State private var store = Store.shared
 
     var body: some View {
-        // v3: straight to the session. Onboarding and the paywall are bypassed, not
-        // deleted — `phases` still holds the old flow for when it comes back.
+        // v3: straight to the app, which opens on the day's check-in and then the
+        // tutorial. The old onboarding (slideshow, quiz, profile) and the paywall are
+        // bypassed, not deleted — `phases` still holds them.
         HomeView()
         // The warm-up page is gone: it is a folder on the session page now. Swept
         // across every note at launch rather than only as one is opened, because the
@@ -99,9 +100,8 @@ struct RootView: View {
             // bought puts it straight back up. Nothing is deleted by it — what was
             // written is still there on the other side of paying again.
             if store.isPro || !Onboarding.showsPaywall {
-                // Today, not the list: the first thing the app shows is what today
-                // should be, and the record is behind a mark in the corner of it.
-                TodayView()
+                // v3: the tabs, opening on the day's check-in and then the tutorial.
+                HomeView()
             } else {
                 PaywallView(onPurchase: {})
             }

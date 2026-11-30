@@ -518,7 +518,7 @@ struct HomeView: View {
         }
         .onChange(of: demoSince) { _, since in
             guard since > 0 else { return }
-            // The demo is a new install: the tutorial runs again, after the quiz.
+            // The demo is a new install: the tutorial runs again, after the check-in.
             tutorialStep = 0
             tutorialQuizDone = false
             chrome.showingOptions = false
