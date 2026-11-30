@@ -1,0 +1,14 @@
+{
+  // Crux's own tiny backend: the one retention number, and the paywall switch.
+  "name": "crux-pulse",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "crux-pulse",
+      "database_id": "1ca3f8c5-274e-4663-b0d4-7237b64e4e85"
+    }
+  ]
+}

@@ -11,8 +11,7 @@
 	<key>NSPrivacyTrackingDomains</key>
 	<array/>
 
-	<!-- Required-reason APIs this app's own code reaches for. The PostHog SDK ships
-	     its own manifest for what it does; Apple merges the two. -->
+	<!-- Required-reason APIs this app's own code reaches for. No third-party SDKs. -->
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
 		<dict>
@@ -39,16 +38,14 @@
 		</dict>
 	</array>
 
-	<!-- What leaves the phone. Sessions, notes, climb names, check-in answers,
-	     photos and every second of attempt video stay on the device; the video is
-	     excluded from iCloud backup as well. What is sent is product analytics,
-	     against a generated per-install id and never against a person — the app
-	     never calls identify(), so PostHog holds these as anonymous events. -->
+	<!-- What leaves the phone. Sessions, notes, check-in answers and every second of
+	     attempt video stay on the device. What is sent, to Crux's own server and
+	     nowhere else: on a day a video is recorded, a random per-install id and the
+	     date. Never against a person. -->
 	<key>NSPrivacyCollectedDataTypes</key>
 	<array>
 		<dict>
-			<!-- Which screens of the first run were reached, sessions started and
-			     deleted, attempts recorded, whether search was used. -->
+			<!-- That a video was recorded on a given day. -->
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeProductInteraction</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
@@ -61,25 +58,9 @@
 			</array>
 		</dict>
 		<dict>
-			<!-- The readiness score, which is derived from sleep, fatigue, stress,
-			     soreness and finger pain, plus the goal, experience and frequency
-			     answers and the count and length of recorded attempts. The individual
-			     check-in answers are not sent; the score they come to is. -->
-			<key>NSPrivacyCollectedDataType</key>
-			<string>NSPrivacyCollectedDataTypeFitness</string>
-			<key>NSPrivacyCollectedDataTypeLinked</key>
-			<false/>
-			<key>NSPrivacyCollectedDataTypeTracking</key>
-			<false/>
-			<key>NSPrivacyCollectedDataTypePurposes</key>
-			<array>
-				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
-			</array>
-		</dict>
-		<dict>
-			<!-- The anonymous id PostHog generates per install so one person's events
-			     can be counted as one person's. Not the advertising identifier, not
-			     the vendor identifier, and joined to no name, email or account. -->
+			<!-- The random id the app makes on first launch, so one phone's days are
+			     counted as one phone's. Not the advertising identifier, not the vendor
+			     identifier, and joined to no name, email or account. -->
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeDeviceID</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>

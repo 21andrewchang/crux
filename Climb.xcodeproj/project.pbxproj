@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		CB0000000000000000000013 /* PostHog in Frameworks */ = {isa = PBXBuildFile; productRef = CB0000000000000000000015 /* PostHog */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -27,7 +26,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CB0000000000000000000013 /* PostHog in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -70,7 +68,6 @@
 			);
 			name = Climb;
 			packageProductDependencies = (
-				CB0000000000000000000015 /* PostHog */,
 			);
 			productName = Climb;
 			productReference = CB0000000000000000000005 /* Crux.app */;
@@ -101,7 +98,6 @@
 			mainGroup = CB0000000000000000000002;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				CB0000000000000000000014 /* XCRemoteSwiftPackageReference "posthog-ios" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = CB0000000000000000000003 /* Products */;
@@ -285,22 +281,9 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		CB0000000000000000000014 /* XCRemoteSwiftPackageReference "posthog-ios" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/PostHog/posthog-ios.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 3.58.0;
-			};
-		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		CB0000000000000000000015 /* PostHog */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = CB0000000000000000000014 /* XCRemoteSwiftPackageReference "posthog-ios" */;
-			productName = PostHog;
-		};
 /* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = CB0000000000000000000001 /* Project object */;

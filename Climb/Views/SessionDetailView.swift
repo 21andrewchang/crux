@@ -1,5 +1,4 @@
 import Combine
-import PostHog
 import SwiftData
 import SwiftUI
 import UIKit
@@ -1442,11 +1441,6 @@ struct SessionDetailView: View {
         // array twice and the array ended up inconsistent.
         session.attemptList.append(attempt)
         modelContext.insert(attempt)
-        // PostHog: track new attempt recording
-        PostHogSDK.shared.capture("attempt_recorded", properties: [
-            "attempt_count": session.attemptList.count,
-            "duration_seconds": Int(captured.duration),
-        ])
 
         // Notes are typed into the page over the next while, so the sheet closing is
         // what puts them into the document (`closeAttemptSheet`).
@@ -1492,8 +1486,6 @@ struct SessionDetailView: View {
     /// Held onto first: pulling the row detaches the attempt from the session before
     /// the delete gets a look at it.
     private func discardAttempt(id: UUID) {
-        // PostHog: track attempt deletion
-        PostHogSDK.shared.capture("attempt_deleted")
         let doomed = session.attempt(with: id) ?? detached.first { $0.attempt.id == id }?.attempt
         detached.removeAll { $0.attempt.id == id }
         session.attemptList.removeAll { $0.id == id }
@@ -1558,10 +1550,6 @@ struct SessionDetailView: View {
     /// Pop first and delete once the push animation is over: the editor is still bound to
     /// the session on the way out, and laying out against a deleted model traps.
     private func deleteSession() {
-        // PostHog: track session deletion
-        PostHogSDK.shared.capture("session_deleted", properties: [
-            "attempt_count": session.attemptList.count,
-        ])
         let session = session
         let context = modelContext
         dismiss()

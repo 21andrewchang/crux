@@ -1,4 +1,3 @@
-import PostHog
 import SwiftUI
 import UIKit
 
@@ -763,13 +762,6 @@ struct QuizView: View {
         if let next = asked.first(where: { $0 > index }) {
             onboarding.quizIndex = next
         } else {
-            // PostHog: track quiz completion with key answers as anonymous properties
-            PostHogSDK.shared.capture("onboarding_quiz_completed", properties: [
-                "questions_answered": asked.count,
-                "goal": onboarding.answers["goal"] as Any,
-                "experience": onboarding.answers["experience"] as Any,
-                "frequency": onboarding.answers["frequency"] as Any,
-            ])
             onFinish()
         }
     }

@@ -1,4 +1,3 @@
-import PostHog
 import SwiftData
 import SwiftUI
 
@@ -154,6 +153,8 @@ final class PagerLanding {
     /// The tutorial's dim split at `Tutorial.bandTop`, the player drawing the part
     /// below (see AttemptPlayerView).
     var tutorialBand = false
+    /// The paywall up for a look, from the options card.
+    var showingPaywall = false
     /// The tutorial's note step: words are in the note, so the next thing is saving
     /// it, with the checkmark, which sits here.
     var noteTyped = false
@@ -460,7 +461,12 @@ struct HomeView: View {
                                               : Tutorial.hint)
                 }
                 if showsCompletion {
-                    TutorialComplete { tutorialStep = Tutorial.done }
+                    TutorialComplete {
+                        // Once: a tap and the timer can both get here.
+                        guard tutorialStep != Tutorial.done else { return }
+                        tutorialStep = Tutorial.done
+                        Pulse.shared.finishedTutorial()
+                    }
                         .transition(Tutorial.hint)
                 }
             }
@@ -481,6 +487,27 @@ struct HomeView: View {
         // Over the bar too, as the effort selector is over the camera.
         .overlay {
             OptionsMenu(isPresented: chrome.showingOptions) { chrome.showingOptions = false }
+                // Out here it's past the `.environment` the pages get, so handed its own.
+                .environment(chrome)
+        }
+        // On a view of its own: two covers on one view, and only one of them shows.
+        .background {
+            Color.clear.fullScreenCover(isPresented: Binding(get: { chrome.showingPaywall },
+                                                             set: { chrome.showingPaywall = $0 })) {
+            PaywallView(onPurchase: { chrome.showingPaywall = false })
+                // A preview, so it can be closed; the real one has no way past it.
+                .overlay(alignment: .topTrailing) {
+                    Button { chrome.showingPaywall = false } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .glassEffect(.regular, in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 16)
+                }
+            }
         }
         .fullScreenCover(isPresented: $checkingIn) {
             // Taken again from Today, it starts from today's answers and can be left
@@ -701,6 +728,7 @@ struct HomeView: View {
         DailyCheckIn.record(answers)
         chrome.todayAnswers = answers
         tutorialQuizDone = true
+        Pulse.shared.finishedQuiz()
         for session in sessions where DailyCheckIn.isToday(session.createdAt)
             && (replacing || session.readiness == nil) {
             session.checkIn = answers
@@ -1041,8 +1069,6 @@ struct CameraTab: View {
             modelContext.insert(made)
             madeHere = true
             session = made
-            PostHogSDK.shared.capture("session_created",
-                                      properties: ["total_sessions": sessions.count + 1])
         }
         try? modelContext.save()
     }
@@ -1601,6 +1627,8 @@ struct OptionsMenu: View {
                         if !(await PhotoLibraryExport.requestAddAccess()) { saveAll = false }
                     }
                 }
+            // Andrew's tools, in builds from the Mac only: never in the App Store's.
+            #if DEBUG
             // Hides everything recorded before it was switched on; off brings it all back.
             row("Show empty demo", isOn: Binding(
                 get: { demoSince > 0 },
@@ -1615,6 +1643,21 @@ struct OptionsMenu: View {
                         chrome?.todayAnswers = DailyCheckIn.today
                     }
                 }))
+            // A look at the paywall, as a new install would meet it once it's on.
+            Button {
+                chrome?.showingOptions = false
+                chrome?.showingPaywall = true
+            } label: {
+                Text("Show paywall")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            #endif
         }
         .padding(.top, 18)
         .padding(.bottom, 10)

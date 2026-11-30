@@ -1,4 +1,3 @@
-import PostHog
 import SwiftUI
 import UIKit
 
@@ -37,9 +36,7 @@ struct PaywallView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color.black)
         .animation(.easeInOut(duration: 0.25), value: step)
-        // PostHog: track paywall impression once per presentation
         .onAppear {
-            PostHogSDK.shared.capture("paywall_viewed")
             // Not a step of the first run: the wall in the foot of the profile is the
             // only way out of that screen, so nobody walking the flow ever reaches this
             // one. It is what a lapsed or refunded subscriber meets on a later launch,

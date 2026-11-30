@@ -1,5 +1,4 @@
 import SwiftUI
-import PostHog
 import SwiftData
 import UIKit
 
@@ -9,12 +8,27 @@ struct RootView: View {
     @Environment(\.modelContext) private var modelContext
     @State private var onboarding = Onboarding.shared
     @State private var store = Store.shared
+    @State private var pulse = Pulse.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         // v3: straight to the app, which opens on the day's check-in and then the
-        // tutorial. The old onboarding (slideshow, quiz, profile) and the paywall are
-        // bypassed, not deleted — `phases` still holds them.
-        HomeView()
+        // tutorial. The old onboarding (slideshow, quiz, profile) is bypassed, not
+        // deleted — `phases` still holds it. The paywall and a forced update answer to
+        // the server's switches (`Pulse`), so either can go up without a release.
+        Group {
+            if pulse.mustUpdate {
+                UpdateRequiredView()
+            } else if pulse.paywallApplies && !store.isPro {
+                PaywallView(onPurchase: {})
+            } else {
+                HomeView()
+            }
+        }
+        .task { await pulse.refresh() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await pulse.refresh() } }
+        }
         // The warm-up page is gone: it is a folder on the session page now. Swept
         // across every note at launch rather than only as one is opened, because the
         // list reads notes it has not opened — the row's preview, the climb names, and
@@ -56,7 +70,6 @@ struct RootView: View {
             // person who reached the end, and a funnel built on that reads 1 however
             // many passes went into it. Starting a new identity makes a test pass look
             // like what it is standing in for — somebody arriving for the first time.
-            PostHogSDK.shared.reset()
             onboarding.reset()
         }
         // And launched with `-replayOnboarding`, the first run starts over with every
@@ -121,3 +134,23 @@ struct RootView: View {
     }
 }
 
+
+/// Shown when the server says this build is too old to keep running.
+private struct UpdateRequiredView: View {
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "arrow.down.app.fill")
+                .font(.system(size: 56))
+            Text("Update Crux")
+                .font(.system(size: 28, weight: .bold))
+            Text("This version is out of date. Update in the App Store to keep going — everything you've recorded is still here.")
+                .font(.system(size: 16))
+                .foregroundStyle(Color(white: 0.6))
+                .multilineTextAlignment(.center)
+        }
+        .foregroundStyle(.white)
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black)
+    }
+}

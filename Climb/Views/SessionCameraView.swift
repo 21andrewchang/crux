@@ -1,7 +1,6 @@
 import CoreText
 import AVFoundation
 import AVKit
-import PostHog
 import SwiftData
 import SwiftUI
 
@@ -277,6 +276,8 @@ struct SessionCameraView: View {
                 // catch. A pick before then stores it on the spot (see `rate`).
                 isSaving = false
                 rating = attempt
+                // The tutorial's practice take (steps 1–2) isn't real use: not counted.
+                if !(1...2).contains(tutorialStep) { Pulse.shared.recordedVideo() }
                 Task {
                     try? await Task.sleep(for: .milliseconds(450))
                     store(attempt)
@@ -286,10 +287,6 @@ struct SessionCameraView: View {
                     let video = VideoStore.directory.appendingPathComponent(result.video)
                     Task { await PhotoLibraryExport.save(videoAt: video) }
                 }
-                PostHogSDK.shared.capture("attempt_recorded", properties: [
-                    "attempt_count": session.attemptList.count + (attempt.modelContext == nil ? 1 : 0),
-                    "duration_seconds": Int(result.duration),
-                ])
             }
         }
     }

@@ -1,5 +1,4 @@
 import AVFoundation
-import PostHog
 import SwiftUI
 
 /// The cold open: three screens of the app before anything is asked of anyone.
@@ -324,10 +323,6 @@ struct IntroView: View {
 
     private func advance() {
         guard !isLast else {
-            // PostHog: track intro slideshow completion
-            PostHogSDK.shared.capture("onboarding_intro_completed", properties: [
-                "slides_count": Self.slides.count,
-            ])
             onFinish()
             return
         }

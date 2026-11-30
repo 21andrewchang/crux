@@ -1,4 +1,3 @@
-import PostHog
 import SwiftData
 import SwiftUI
 import UIKit
@@ -219,10 +218,8 @@ struct TodayView: View {
                 if !up { tokens = [] }
                 if !up { searchPresented = false }
             }
-            // PostHog: track when a search query is submitted
             .onChange(of: isSearching) { _, nowSearching in
                 if nowSearching {
-                    PostHogSDK.shared.capture("session_searched")
                 }
             }
             .toolbar {
@@ -796,10 +793,6 @@ struct TodayView: View {
         let session = ClimbSession()
         modelContext.insert(session)
         try? modelContext.save()
-        // PostHog: track new session creation
-        PostHogSDK.shared.capture("session_created", properties: [
-            "total_sessions": sessions.count + 1,
-        ])
         checkIn = CheckInTarget(session: session, isNew: true)
     }
 

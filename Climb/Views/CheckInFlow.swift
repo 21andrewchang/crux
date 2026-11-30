@@ -1,4 +1,3 @@
-import PostHog
 import SwiftUI
 
 /// The check-in, asked the way the onboarding quiz asks things: one question to a
@@ -347,12 +346,6 @@ struct CheckInFlow: View {
     private func back() {
         if index == 0 {
             guard canSkip else { return }
-            // PostHog: track check-in skip (backed out on the first question). Only on
-            // the way in — backing out of a revision skips nothing, the answers already
-            // stand.
-            if ending == .startingSession {
-                PostHogSDK.shared.capture("check_in_skipped")
-            }
             onSkip()
         } else {
             withAnimation(.easeInOut(duration: 0.2)) { index -= 1 }
@@ -360,13 +353,6 @@ struct CheckInFlow: View {
     }
 
     private func finish() {
-        // PostHog: track check-in completion with the readiness score. An amended
-        // check-in is its own event — counted as a completion it would put a second
-        // check-in on a session that only ever had one, and every score after the first
-        // is a correction rather than a reading.
-        let readiness = CheckIn.readiness(answers)
-        PostHogSDK.shared.capture(ending == .startingSession ? "check_in_completed" : "check_in_revised",
-                                  properties: ["readiness_score": readiness as Any])
         onFinish(answers)
     }
 }

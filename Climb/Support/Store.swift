@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import PostHog
 import StoreKit
 
 /// The subscription behind the paywall.
@@ -259,13 +258,7 @@ final class Store {
                 // every launch.
                 await transaction.finish()
                 storedIsPro = true
-                // PostHog: track successful subscription purchase
                 let hasTrial = trial(for: plan) != nil
-                PostHogSDK.shared.capture("subscription_purchased", properties: [
-                    "plan": plan.title.lowercased(),
-                    "product_id": plan.rawValue,
-                    "has_trial": hasTrial,
-                ])
                 // Named for what actually happened, not for the tap. Starting a free
                 // trial and paying today are the same button and completely different
                 // outcomes — one is revenue and one is a promise to look again in a
@@ -302,8 +295,6 @@ final class Store {
         try? await AppStore.sync()
         await refresh()
         if isPro {
-            // PostHog: track successful subscription restore
-            PostHogSDK.shared.capture("subscription_restored")
             return true
         }
         failure = "Nothing to restore on this Apple Account."
