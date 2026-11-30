@@ -798,9 +798,15 @@ struct SessionsList: View {
                     NavigationLink(value: session) {
                         // Full width, from the left edge: a stack, unlike the List
                         // before it, centres a row narrower than the page.
-                        SessionRow(session: session)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(.rect)
+                        HStack(spacing: 8) {
+                            SessionRow(session: session)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            // The disclosure arrow the List used to add on its own.
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Color(uiColor: .tertiaryLabel))
+                        }
+                        .contentShape(.rect)
                     }
                         .buttonStyle(.plain)
                         // The page margin, stated: the card above lines up to it.
@@ -962,6 +968,10 @@ struct SessionsList: View {
                     // Tapped, the check-in again, to change today's answers.
                     do {
                         RecoveryBreakdown(answers: todayAnswers, inset: 0, showsTitle: false, measures: false)
+                            // The big score's font carries a tall blank band above its
+                            // digits: pulled up so the stats beside it start as far
+                            // under "Today" as This Month's stats do under theirs.
+                            .padding(.top, -17)
                             .contentShape(.rect)
                             .onTapGesture { chrome?.retakingCheckIn = true }
                     }
