@@ -132,7 +132,15 @@ struct SessionCameraView: View {
             }
 
             VStack(spacing: 0) {
-                if recording { recordingClock.padding(.top, 16) }
+                ZStack {
+                    if recording {
+                        recordingClock
+                    } else if rest.isRunning && !isSaving {
+                        restPill.transition(.scale(scale: 0.8).combined(with: .opacity))
+                    }
+                }
+                .padding(.top, 16)
+                .animation(.bouncy(duration: 0.28), value: rest.isRunning)
                 Spacer()
                 controls.padding(.bottom, 14)
             }
@@ -209,42 +217,14 @@ struct SessionCameraView: View {
         recording || isSaving || rating != nil || rest.screen != .none
     }
 
-    /// The shutter alone, centred on the viewfinder's foot. The rest timer lives in
-    /// the tab bar beside the camera tab, so the viewfinder carries one control.
+    /// The shutter alone, centred on the viewfinder's foot. It stays the shutter
+    /// through a rest: starting a take ends the rest, whose countdown sits up top.
     private var controls: some View {
-        ZStack {
-            if rest.isRunning && !recording && !isSaving {
-                restBubble.transition(.scale(scale: 0.8).combined(with: .opacity))
-            } else {
-                shutter.transition(.scale(scale: 0.8).combined(with: .opacity))
-            }
-        }
-        .animation(.bouncy(duration: 0.28), value: rest.isRunning)
+        shutter
     }
 
-    /// The shutter while a rest counts down: a glass bubble with the time left, yellow
-    /// once it runs over. Recording is blocked for the rest: tapping it opens the rest
-    /// card, where Cancel ends the rest and brings the shutter back.
-    private var restBubble: some View {
-        Button {
-            rest.screen = .running
-        } label: {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let left = rest.remaining(at: context.date)
-                Text(RestTimer.label(left))
-                    .font(.system(size: 28, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(left < 0 ? Color.yellow : .white)
-                    .contentTransition(.numericText(countsDown: true))
-                    .animation(.snappy, value: Int(left))
-                    .padding(.horizontal, 26)
-                    .frame(minWidth: 76, minHeight: 76)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-            }
-            .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
-        }
-        .buttonStyle(ShutterButtonStyle())
-        .disabled(capture.status == .configuring || capture.status == .denied)
-        .accessibilityLabel("Rest running. Show timer")
+    private var restPill: some View {
+        RestPill(timer: rest) { rest.screen = .running }
     }
 
     private var goCount: Int { session.liveAttempts.count }
@@ -325,20 +305,15 @@ struct SessionCameraView: View {
 
     /// A press of the side buttons — volume up or down, or Camera Control — is the
     /// shutter, as in Camera. The same rules as the on-screen one: nothing while a
-    /// card is up or a take is saving, and during a rest it opens the rest instead of
-    /// recording, as the bubble does.
+    /// card is up or a take is saving. During a rest it records, as the shutter does.
     private func hardwareShutter() {
         guard !isSaving, rating == nil, rest.screen == .none,
               capture.status == .ready || capture.status == .recording else { return }
-        if rest.isRunning && !recording {
-            rest.screen = .running
-        } else {
-            pressShutter()
-        }
+        pressShutter()
     }
 
     /// The rest once the take is rated, after every recording. With a length set this
-    /// session, stopping the take already restarted it and the shutter's bubble shows
+    /// session, stopping the take already restarted it and the pill up top shows
     /// it — no card. Without one, the picker asks.
     private func autoRest() {
         guard rest.screen == .none, !rest.isRunning else { return }
@@ -1322,4 +1297,34 @@ struct RecoveryBreakdown: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+}
+
+/// A rest counting down: the timer glyph and the time left in a glass pill at the top
+/// of the viewfinder, where the recording clock goes while a take rolls. Yellow once
+/// it runs over. Tapped, the rest card, where Cancel ends it.
+struct RestPill: View {
+    let timer: RestTimer
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let left = timer.remaining(at: context.date)
+                HStack(spacing: 8) {
+                    Image(systemName: "timer")
+                        .font(.system(size: 22, weight: .semibold))
+                    Text(RestTimer.label(left))
+                        .font(.system(size: 26, weight: .semibold).monospacedDigit())
+                        .contentTransition(.numericText(countsDown: true))
+                        .animation(.snappy, value: Int(left))
+                }
+                .foregroundStyle(left < 0 ? Color.yellow : .white)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 9)
+                .glassEffect(.regular.interactive(), in: .capsule)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Rest running. Show timer")
+    }
 }

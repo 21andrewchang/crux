@@ -178,18 +178,18 @@ struct BookmarksView: View {
             // feed opens playing from it anyway.
             .overlay(alignment: .topLeading) {
                 Image(systemName: "bookmark.fill")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Color.bookmark)
-                    .shadow(color: .black.opacity(0.6), radius: 2)
-                    .padding(6)
+                    .shadow(color: .black.opacity(0.6), radius: 3)
+                    .padding(8)
             }
             .overlay(alignment: .bottomLeading) {
                 if !text.isEmpty {
                     Text(text)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 16, weight: .semibold))
                         .lineLimit(2)
                         .foregroundStyle(.white)
-                        .padding(6)
+                        .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(LinearGradient(colors: [.clear, .black.opacity(0.7)],
                                                    startPoint: .top, endPoint: .bottom))

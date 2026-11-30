@@ -40,7 +40,7 @@ struct AllVideosView: View {
     /// Only on first opening: coming back from a video keeps where you were.
     @State private var settled = false
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 2)
     private static let end = "end"
 
     var body: some View {
