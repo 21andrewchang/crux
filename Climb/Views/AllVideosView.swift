@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Every attempt's video across every session in one grid, oldest at the top and the
 /// newest at the bottom, opening scrolled to the bottom — the camera roll's order.
-/// Each video is followed by its bookmarks, in the order of their clocks, then the
-/// next video. Tapping a tile opens the feed there, in the same order: a bookmark's
+/// A video with bookmarks shows as its bookmarks alone, in the order of their clocks;
+/// one without shows as itself. Tapping a tile opens the feed there, in the same order: a bookmark's
 /// page opens on its moment, as the old Bookmarks tab's did.
 struct AllVideosView: View {
     @Environment(\.modelContext) private var modelContext
@@ -206,8 +206,13 @@ struct AllVideosView: View {
         list.reserveCapacity(takes.count)
         for take in takes {
             let poster = take.thumbnailFilename
-            list.append(Item(id: take.id.uuidString, take: take, thumbnail: poster))
-            for mark in BookmarksView.bookmarks(in: take, ordinal: 0).sorted(by: { $0.start < $1.start }) {
+            let marks = BookmarksView.bookmarks(in: take, ordinal: 0).sorted(by: { $0.start < $1.start })
+            // A video with bookmarks is shown as its bookmarks alone: they are the parts
+            // worth coming back to, and the whole take is one tap into any of them.
+            if marks.isEmpty {
+                list.append(Item(id: take.id.uuidString, take: take, thumbnail: poster))
+            }
+            for mark in marks {
                 list.append(Item(id: mark.id, take: take, thumbnail: poster, mark: mark))
             }
         }
